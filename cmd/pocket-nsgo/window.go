@@ -114,6 +114,8 @@ func (a *App) commands() []command {
 		{id: "snooze", title: "Snooze Notifications for an Hour", group: "Notifications", icon: lucide.AlarmClock, run: func() { a.setQuiet(true, time.Hour) }},
 		{id: "activity", title: "Activity", group: "View", icon: lucide.Activity, keys: "mod+j", run: func() { a.ui.activityOpen.Set(!a.ui.activityOpen.GetUntracked()) }},
 		{id: "settings", title: "Settings…", group: "App", icon: lucide.Settings, keys: "mod+,", run: func() { a.openSettings("") }},
+		{id: "server-settings", title: "Server Settings…", group: "Server", icon: lucide.Server, run: func() { a.openSettings("server") }},
+		{id: "spend", title: "Spend…", group: "Server", icon: lucide.Wallet, run: func() { a.openSettings("spend") }},
 		{id: "shortcuts", title: "Keyboard Shortcuts", group: "App", icon: lucide.Keyboard, keys: "f1", run: func() { a.ui.infoOpen.Set("shortcuts") }},
 		{id: "about", title: "About Pocket", group: "App", icon: lucide.Info, run: func() { a.ui.infoOpen.Set("about") }},
 		{id: "sign-out", title: "Sign Out…", group: "App", icon: lucide.LogOut, run: func() {
