@@ -5,13 +5,22 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/frostyard/pocket/internal/pocket"
+	"github.com/frostyard/frostui/workspaceui"
+	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/icons/lucide"
+	"github.com/nsgo-dev/nsgo/ui"
+
+	"github.com/frostyard/pocket/internal/pocket"
 )
 
 type newSessionDraft struct {
 	open, busy bool
 	cwd, err   string
+	// seq tells this draft from the one before it, so the dialog builds
+	// again for a new one; text is the field's text.
+	seq  int
+	text *core.Signal[string]
 }
 
 // newSession lets the owner edit the server directory before creating anything.
@@ -23,7 +32,11 @@ func (a *App) newSession(cwd string) {
 	if cwd == "" && a.hello != nil {
 		cwd = a.hello.Server.DefaultCwd
 	}
-	a.newSessionDraft = &newSessionDraft{open: true, cwd: cwd}
+	seq := 1
+	if f := a.newSessionDraft; f != nil {
+		seq = f.seq + 1
+	}
+	a.newSessionDraft = &newSessionDraft{open: true, cwd: cwd, seq: seq}
 }
 
 func (a *App) createSession(f *newSessionDraft) {
@@ -63,6 +76,52 @@ func (a *App) createSession(f *newSessionDraft) {
 	})
 }
 
-// The views of this file that are not drawn on NSGo yet (the port's plan).
-
-func (a *App) newSessionDialog(cx *core.Scope) core.Node { return nil }
+// newSessionDialog asks for the working directory of a new session on the
+// server. A failed creation keeps the path and says why.
+func (a *App) newSessionDialog(cx *core.Scope) core.Node {
+	return derive(a, cx, func() int {
+		if f := a.newSessionDraft; f != nil && f.open {
+			return f.seq
+		}
+		return 0
+	}, func(cx *core.Scope, seq int) core.Node {
+		f := a.newSessionDraft
+		if seq == 0 || f == nil {
+			return nil
+		}
+		if f.text == nil {
+			f.text = core.NewSignal(a.ui.cx, f.cwd)
+		}
+		busy := follow(a, func() bool { return f.busy })
+		create := a.on(func() { a.createSession(f) })
+		return ui.Dialog{Title: "New session", Open: func() bool { return true }, StyleFunc: workspaceui.DialogPanel(cx),
+			OnOpenChange: func(open bool, _ base.Reason) {
+				if !open {
+					f.open = false
+					a.changed()
+				}
+			},
+			Children: []core.Node{
+				muted(cx, "Choose a working directory on the Pi Pocket server."),
+				strong("Working directory"),
+				ui.Input{Label: "Working directory", Placeholder: "Server default", AutoFocus: true, Disabled: busy, TestID: "new-session-cwd",
+					Value: f.text.Get, OnChange: func(s string) { f.text.Set(s); f.cwd = s }, OnSubmit: func(string) { create() }},
+				muted(cx, "Leave empty to use the server's default directory."),
+				derive(a, cx, func() string { return f.err }, func(_ *core.Scope, err string) core.Node {
+					if err == "" {
+						return nil
+					}
+					return workspaceui.Banner{Tone: workspaceui.Danger, Icon: lucide.CircleAlert, Text: err}
+				}),
+			},
+			Footer: []core.Node{
+				ui.Button{Text: "Cancel", Variant: ui.ButtonSecondary, Disabled: busy, OnPress: a.on(func() { f.open = false })},
+				ui.Button{TextFunc: a.textOf(func() string {
+					if f.busy {
+						return "Creating…"
+					}
+					return "Create session"
+				}), Label: "Create session", Variant: ui.ButtonPrimary, Disabled: busy, OnPress: create},
+			}}
+	})
+}
