@@ -203,15 +203,13 @@ func (a *App) sidebarFoot(cx *core.Scope) core.Node {
 		case connReconnecting:
 			tone, text = workspaceui.Warning, "Reconnecting · "+c.Host
 		}
-		if q, why := a.quietNow(); q {
-			text += " · " + firstNonEmpty(why, "Do not disturb")
-		}
 		children := []core.Node{workspaceui.ConnectionItem{Tone: tone, Text: func() string { return text }}, ui.Spacer{}}
 		if c.State != connConnected {
 			children = append(children, ui.IconButton{Icon: lucide.RefreshCw, Label: "Connect now", OnPress: a.on(a.reconnectNow)})
 		}
 		children = append(children, ui.IconButton{Icon: lucide.Settings, Label: "Settings (" + keys("Cmd ,") + ")", OnPress: a.on(func() { a.openSettings("") })})
-		return core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Width: core.Pct(100)}, Children: children}
+		return core.View{Style: core.Style{Width: core.Pct(100), Gap: workspaceui.SpaceXS}, Children: []core.Node{a.quietItem(cx),
+			core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Width: core.Pct(100)}, Children: children}}}
 	})
 }
 

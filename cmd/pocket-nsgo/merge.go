@@ -11,12 +11,21 @@ import (
 	"time"
 
 	"github.com/frostyard/frostui/workspaceui"
+	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/icons/lucide"
+	"github.com/nsgo-dev/nsgo/ui"
 
 	"github.com/frostyard/pocket/internal/config"
 	"github.com/frostyard/pocket/internal/github"
 	"github.com/frostyard/pocket/internal/pocket"
 )
+
+// Approve + merge on the Inbox's ready cards (ADR-0008): the owner approves
+// and merges a ready PR as bketelsen, with his own token, from a click in
+// this window. No server message, Desk field or stream event starts a
+// mutation: only the confirm button of the dialog does (mergeConfirm).
+// GitHub calls are built from the Desk row's ref, never from its url.
 
 // GitHubAuth is the GitHub App sign-in: the keyring entry, the device flow
 // and the leased token behind 1 seam (cmd/pocket/github.go joins them).
@@ -1973,10 +1982,853 @@ func (a *App) ownerWord(owner string) string {
 	return "ready"
 }
 
-// The views of this file that are not drawn on NSGo yet (the port's plan).
+// busyMark is the size of the spinner beside a line that waits.
+const busyMark core.Points = 14
 
-func (a *App) mergeDialogView(cx *core.Scope) core.Node { return nil }
+// mergeDialogWidth is the confirm dialog's width, and mergeListHeight the
+// most its list of PRs takes before it scrolls.
+const (
+	mergeDialogWidth core.Points = 640
+	mergeListHeight  core.Points = 420
+)
 
-func (a *App) mergeControls(cx *core.Scope, p *pocket.ReadyPR) core.Node { return nil }
+// readyOf is the Desk's row of pr now, or pr as the card was given it.
+func (a *App) readyOf(pr pocket.ReadyPR) *pocket.ReadyPR {
+	if a.desk.view != nil {
+		for i := range a.desk.view.Ready {
+			if a.desk.view.Ready[i].Ref == pr.Ref {
+				return &a.desk.view.Ready[i]
+			}
+		}
+	}
+	return &pr
+}
 
-func (a *App) githubSettingsPage(cx *core.Scope) core.Node { return nil }
+// mergeLook is what a ready card shows of Approve + merge, in plain values.
+type mergeLook struct {
+	Show    bool
+	Op      string
+	OpTone  workspaceui.Tone
+	Running bool
+	Receipt string
+	// Final says the result line says it all: no button.
+	Final   bool
+	NewHead string
+	Note    string
+	// State is the action row's case: "dialog", "locked", "blocked",
+	// "reading", "error", "none", "ineligible", "risk" or "eligible".
+	State   string
+	Text    string
+	Busy    bool
+	TryOff  bool
+	DiffOK  bool
+	Head    string
+	Method  string
+	Batches bool
+	Checked bool
+	Full    bool
+	Dialog  bool
+}
+
+// mergeLookOf works out the look of p's card.
+func (a *App) mergeLookOf(p *pocket.ReadyPR) mergeLook {
+	mc, ok := a.mergeCardOf(p)
+	if !ok {
+		return mergeLook{}
+	}
+	ref := p.Ref
+	v := mergeLook{Show: true, Dialog: a.gh.dialog != nil}
+	if o := mc.op; o != nil {
+		v.Op, v.OpTone = opLine(o, mc.running)
+		v.Running = mc.running
+		v.Receipt = a.receiptNote(o)
+	}
+	if mc.running || (mc.queued && !mc.op.unsaved) {
+		v.Final = true
+		return v
+	}
+	if mc.newHead && mc.prev != nil {
+		v.NewHead = short(mc.prev.Head)
+	}
+	// A base the owner can bypass: the card says Pocket proves each rule
+	// itself (ADR-0011).
+	if mc.prev != nil && mc.prev.Eligible && mc.prev.Note != "" && mc.blocked == "" && !mc.locked {
+		v.Note = mc.prev.Note
+	}
+	switch {
+	case a.inRunningDialog(ref):
+		v.State = "dialog"
+	case mc.locked:
+		v.State = "locked"
+		v.Busy = a.gh.busy[ref]
+		v.TryOff = v.Busy || mc.blocked != ""
+	case mc.blocked != "":
+		v.State, v.Text = "blocked", mc.blocked
+	case mc.reading:
+		v.State = "reading"
+	case mc.readErr != "":
+		v.State, v.Text = "error", mc.readErr
+	case mc.prev == nil:
+		v.State = "none"
+	case !mc.prev.Eligible:
+		v.State, v.Text = "ineligible", mc.reason
+	case mc.risk:
+		v.State, v.DiffOK, v.Head = "risk", mc.diffOK, short(mc.prev.Head)
+	default:
+		v.State, v.Head, v.Method = "eligible", short(mc.prev.Head), methodLabel(*mc.prev)
+		v.Batches = a.settings.GitHubBatches
+		v.Checked = a.gh.sel[ref]
+		v.Full = !v.Checked && a.selectedCount() >= batchMax
+	}
+	return v
+}
+
+// grown lets n take the rest of a row.
+func grown(n core.Node) core.Node {
+	return core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)}, Children: []core.Node{n}}
+}
+
+// busyLine is a spinner and a caption that takes the rest of a row.
+func busyLine(text string) []core.Node {
+	return []core.Node{ui.Spinner{Size: busyMark, Label: text}, grown(caption(text))}
+}
+
+// mergeControls draws the Approve + merge part of a ready card.
+func (a *App) mergeControls(cx *core.Scope, p *pocket.ReadyPR) core.Node {
+	if p == nil {
+		return nil
+	}
+	pr := *p
+	ref := pr.Ref
+	return derive(a, cx, func() mergeLook { return a.mergeLookOf(a.readyOf(pr)) }, func(cx *core.Scope, v mergeLook) core.Node {
+		if !v.Show {
+			return nil
+		}
+		var out []core.Node
+		if v.Op != "" {
+			var line []core.Node
+			if v.Running {
+				line = append(line, ui.Spinner{Size: busyMark, Label: v.Op})
+			}
+			out = append(out, row(append(line, grown(toned(cx, v.Op, v.OpTone)))...))
+			if v.Receipt != "" {
+				out = append(out, caption(v.Receipt))
+			}
+		}
+		if v.Final {
+			return core.View{TestID: "merge-" + ref, Style: core.Style{Gap: workspaceui.SpaceXS}, Children: out}
+		}
+		if v.NewHead != "" {
+			out = append(out, caption("new commit since the Desk read: GitHub's head is "+v.NewHead))
+		}
+		if v.Note != "" {
+			out = append(out, caption(v.Note))
+		}
+		approve := func() { a.openMergeDialog([]pocket.ReadyPR{*a.readyOf(pr)}, false) }
+		var act []core.Node
+		switch v.State {
+		case "dialog":
+			act = append(act, grown(caption("In the approve + merge that runs")))
+		case "locked":
+			act = append(act, ui.Spacer{})
+			if v.Busy {
+				act = append(act, ui.Spinner{Size: busyMark, Label: "Checking GitHub"})
+			}
+			act = append(act,
+				ui.Button{Text: "Check again", Label: "Check again " + ref, Variant: ui.ButtonSecondary,
+					Disabled: func() bool { return v.Busy }, OnPress: a.on(func() { a.mergeCheckAgain(ref) })},
+				ui.Button{Text: "Open on GitHub", Label: "Open " + ref + " on GitHub", Variant: ui.ButtonSecondary,
+					OnPress: a.on(func() {
+						if r, ok := ghRef(ref); ok {
+							a.openURL(prURL(r))
+						}
+					})},
+				ui.Button{Text: "Try again", Label: "Try again " + ref, Variant: ui.ButtonPrimary,
+					Disabled: func() bool { return v.TryOff }, OnPress: a.on(approve)})
+		case "blocked":
+			act = append(act, grown(caption(v.Text)))
+		case "reading":
+			act = append(act, busyLine("Checking GitHub…")...)
+		case "error":
+			act = append(act, grown(toned(cx, "GitHub: "+v.Text, workspaceui.Danger)))
+		case "none":
+			act = append(act, ui.Spacer{})
+		case "ineligible":
+			act = append(act, grown(muted(cx, v.Text)))
+		case "risk":
+			note := "risk:high: open the diff before you approve + merge"
+			if v.DiffOK {
+				note = "risk:high · diff opened at " + v.Head
+			}
+			act = append(act, grown(caption(note)),
+				ui.Button{Text: "Open diff", Label: "Open diff " + ref, Variant: ui.ButtonSecondary, OnPress: a.on(func() {
+					if mc, ok := a.mergeCardOf(a.readyOf(pr)); ok && mc.prev != nil {
+						a.openDiff(ref, *mc.prev)
+					}
+				})},
+				ui.Button{Text: "Approve + merge", Label: "Approve + merge " + ref, Variant: ui.ButtonPrimary,
+					Disabled: func() bool { return !v.DiffOK || v.Dialog }, OnPress: a.on(approve)})
+		case "eligible":
+			if v.Batches {
+				act = append(act, ui.Checkbox{Text: "Select", Label: "Select " + ref, Checked: func() bool { return v.Checked },
+					Disabled: func() bool { return v.Full }, OnChange: func(on bool) {
+						if on && a.selectedCount() < batchMax {
+							a.gh.sel[ref] = true
+						} else if !on {
+							delete(a.gh.sel, ref)
+						}
+						a.changed()
+					}})
+			}
+			act = append(act, grown(caption(v.Method+" · "+v.Head)),
+				ui.Button{Text: "Approve + merge", Label: "Approve + merge " + ref, Variant: ui.ButtonPrimary,
+					Disabled: func() bool { return v.Dialog }, OnPress: a.on(approve)})
+		}
+		out = append(out, row(act...))
+		return core.View{TestID: "merge-" + ref, Style: core.Style{Gap: workspaceui.SpaceXS}, Children: out}
+	})
+}
+
+// openDiff opens the three-dot compare of the shown head. Only when the
+// opener reports no error does the head count as read.
+func (a *App) openDiff(ref string, p github.Preview) {
+	if !oidPattern.MatchString(p.BaseOid) || !oidPattern.MatchString(p.Head) {
+		a.toast("Opening the diff: GitHub gave no commit to compare")
+		return
+	}
+	u := fmt.Sprintf("https://github.com/%s/%s/compare/%s...%s", p.Ref.Owner, p.Ref.Name, p.BaseOid, p.Head)
+	head := p.Head
+	opened := func(err error) {
+		a.invalidateDerived()
+		if err != nil {
+			a.console.Add(levelWarn, "github", "Opening the diff of "+ref+": "+err.Error())
+			a.toast("Opening the diff: " + err.Error())
+			return
+		}
+		a.gh.diff[ref] = head
+	}
+	if launch := a.opts.OpenURL; launch != nil {
+		post := a.post
+		go func() {
+			err := launch(u)
+			post(func() { opened(err) })
+		}()
+		return
+	}
+	a.ui.cx.OpenURL(u, func(ok bool) {
+		if ok {
+			opened(nil)
+		} else {
+			opened(errors.New("nothing opened " + u))
+		}
+		a.changed()
+	})
+}
+
+// mergeHeadingLook is the batch row's state.
+type mergeHeadingLook struct {
+	Show     bool
+	Sel, Can int
+	Dialog   bool
+}
+
+// mergeHeading is the batch row under Ready to merge.
+func (a *App) mergeHeading(cx *core.Scope) core.Node {
+	return derive(a, cx, func() mergeHeadingLook {
+		if !a.ghOn() || !a.settings.GitHubBatches {
+			return mergeHeadingLook{}
+		}
+		can := len(a.batchable())
+		if can == 0 {
+			return mergeHeadingLook{}
+		}
+		return mergeHeadingLook{Show: true, Sel: a.selectedCount(), Can: can, Dialog: a.gh.dialog != nil}
+	}, func(cx *core.Scope, v mergeHeadingLook) core.Node {
+		if !v.Show {
+			return nil
+		}
+		return core.View{TestID: "merge-heading", Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceS},
+			Children: []core.Node{
+				grown(caption(fmt.Sprintf("%d of %d eligible selected", v.Sel, v.Can))),
+				ui.Button{Text: "Select all eligible", Variant: ui.ButtonSecondary, Disabled: func() bool { return v.Dialog },
+					OnPress: a.on(func() {
+						clear(a.gh.sel)
+						for i, p := range a.batchable() {
+							if i == batchMax {
+								break
+							}
+							a.gh.sel[p.Ref] = true
+						}
+					})},
+				ui.Button{Text: fmt.Sprintf("Approve + merge %d", v.Sel), Variant: ui.ButtonPrimary,
+					Disabled: func() bool { return v.Sel == 0 || v.Dialog }, OnPress: a.on(func() {
+						sel := a.selection()
+						prs := make([]pocket.ReadyPR, len(sel))
+						for i, p := range sel {
+							prs[i] = *p
+						}
+						a.openMergeDialog(prs, true)
+					})},
+			}}
+	})
+}
+
+// mergeDialogView draws the dialog while it is open.
+func (a *App) mergeDialogView(cx *core.Scope) core.Node {
+	return core.Show{When: follow(a, func() bool { return a.gh.dialog != nil }), Then: func(cx *core.Scope) core.Node {
+		// Esc, as a click outside, closes it only before it starts, or
+		// once it ended: the newest binding of the key wins over the
+		// window's.
+		cx.OnKey("escape", func() {
+			a.closeMergeDialog()
+			a.changed()
+		})
+		return ui.Dialog{TestID: "merge-dialog", Open: func() bool { return true }, StyleFunc: workspaceui.DialogPanel(cx),
+			Style: core.Style{Width: core.Pt(mergeDialogWidth)},
+			TitleFunc: a.textOf(func() string {
+				if d := a.gh.dialog; d != nil && d.batch {
+					return fmt.Sprintf("Confirm: approve + merge %d PRs", len(d.items))
+				}
+				return "Confirm: approve + merge 1 PR"
+			}),
+			// Esc and a click outside close it only before it starts, or
+			// once it ended (closeMergeDialog).
+			OnOpenChange: func(open bool, _ base.Reason) {
+				if !open {
+					a.closeMergeDialog()
+					a.changed()
+				}
+			},
+			Children: []core.Node{derive(a, cx, a.mergeDialogLook, a.mergeDialogBody)}}
+	}}
+}
+
+// mergeDialogLook is the dialog's state, in plain values.
+type mergeDialogLook struct {
+	Open     bool
+	Done     bool
+	Started  bool
+	Stopping bool
+	Status   string
+	Problem  string
+	Confirm  string
+	On       bool
+	Items    []mergeItemLook
+}
+
+// mergeItemLook is 1 PR of the dialog.
+type mergeItemLook struct {
+	Ref, Title, Level string
+	Risk              bool
+	// State is "working", "done", "skipped", "reading" or "" (waiting to
+	// start).
+	State string
+	Line  string
+	Tone  workspaceui.Tone
+	Facts string
+}
+
+func (a *App) mergeDialogLook() mergeDialogLook {
+	d := a.gh.dialog
+	if d == nil {
+		return mergeDialogLook{}
+	}
+	v := mergeDialogLook{Open: true, Done: d.done, Started: d.started, Stopping: d.stopping}
+	switch {
+	case d.done:
+		v.Status = "Done: " + mergeTotals(d)
+	case d.started:
+		at := 0
+		for i, it := range d.items {
+			if it.state != "" {
+				at = i + 1
+			}
+		}
+		v.Status = fmt.Sprintf("%d of %d", at, len(d.items))
+		if d.stopping {
+			v.Status += " · stopping after this PR"
+		}
+	default:
+		v.Status = "Pocket reads each PR again, approves its head, and merges it with the method shown. Nothing starts until you confirm."
+		v.Problem = a.otherAccount(d)
+		v.Confirm, v.On = a.confirmLabel(d)
+	}
+	for _, it := range d.items {
+		il := mergeItemLook{Ref: it.pr.Ref, Title: firstNonEmpty(titleOf(it), it.pr.Title), Risk: it.prev != nil && it.prev.RiskHigh}
+		if il.Risk {
+			il.Level = it.pr.Level
+		}
+		switch {
+		case it.state == "working":
+			il.State = "working"
+		case it.state == "done":
+			il.State = "done"
+			il.Line, il.Tone = resultLine(it.res)
+		case it.state == "skipped":
+			il.State, il.Line, il.Tone = "skipped", it.note, workspaceui.Warning
+		case it.reading:
+			il.State = "reading"
+		default:
+			ok, why := it.ready(d.batch, a.gh.diff[it.pr.Ref])
+			if it.prev != nil {
+				il.Facts = "head " + short(it.prev.Head) + " · " + methodLabel(*it.prev)
+				if it.prev.RiskHigh {
+					il.Facts = "risk:high · head " + short(it.prev.Head) + " · " + methodLabel(*it.prev)
+				}
+			}
+			if !ok {
+				il.Line, il.Tone = why, workspaceui.Warning
+			}
+		}
+		v.Items = append(v.Items, il)
+	}
+	return v
+}
+
+// mergeDialogBody is the dialog's status, its PRs and its buttons: Cancel
+// first, then the 1 button that starts a mutation.
+func (a *App) mergeDialogBody(cx *core.Scope, v mergeDialogLook) core.Node {
+	if !v.Open {
+		return nil
+	}
+	out := []core.Node{muted(cx, v.Status)}
+	if v.Problem != "" {
+		out = append(out, toned(cx, v.Problem, workspaceui.Danger))
+	}
+	var rows []core.Node
+	for i, it := range v.Items {
+		if i > 0 {
+			rows = append(rows, hairline(cx))
+		}
+		rows = append(rows, mergeItemRow(cx, it))
+	}
+	out = append(out, ui.ScrollView{Style: core.Style{MaxHeight: core.Pt(mergeListHeight), FlexShrink: 1},
+		Children: []core.Node{core.View{Style: core.Style{Gap: workspaceui.SpaceS}, Children: rows}}})
+	var buttons []core.Node
+	switch {
+	case v.Done:
+		buttons = append(buttons, ui.Button{Text: "Close", Variant: ui.ButtonPrimary, OnPress: a.on(a.closeMergeDialog)})
+	case v.Started:
+		buttons = append(buttons, ui.Tooltip{Text: "Start no other PR; the PR in progress ends normally",
+			Trigger: ui.Button{Text: "Stop", Variant: ui.ButtonSecondary, Disabled: func() bool { return v.Stopping },
+				OnPress: a.on(func() {
+					if d := a.gh.dialog; d != nil {
+						d.stopping = true
+					}
+				})}})
+	default:
+		buttons = append(buttons,
+			ui.Button{Text: "Cancel", Variant: ui.ButtonSecondary, OnPress: a.on(a.closeMergeDialog)},
+			ui.Button{Text: v.Confirm, Variant: ui.ButtonPrimary, Disabled: func() bool { return !v.On },
+				OnPress: a.on(func() {
+					if d := a.gh.dialog; d != nil {
+						a.mergeConfirm(d)
+					}
+				})})
+	}
+	out = append(out, core.View{Style: core.Style{Direction: core.Row, JustifyContent: core.JustifyEnd, Gap: workspaceui.SpaceS,
+		Margin: core.Edges{Top: workspaceui.SpaceS}}, Children: buttons})
+	return core.View{Style: core.Style{Gap: workspaceui.SpaceM}, Children: out}
+}
+
+// hairline is a rule between rows.
+func hairline(cx *core.Scope) core.Node {
+	return core.View{Style: core.Style{Height: core.Pt(1)}, StyleFunc: ui.Filled(ui.ColorsOf(cx).Border)}
+}
+
+// mergeItemRow is 1 PR of the dialog: its ref, its marks and title, then
+// its facts, why it cannot start, its progress or its result.
+func mergeItemRow(cx *core.Scope, it mergeItemLook) core.Node {
+	head := []core.Node{mono(it.Ref)}
+	if it.Risk {
+		head = append(head, pill("risk:high", workspaceui.Danger))
+	}
+	if it.Level != "" {
+		head = append(head, pill(it.Level, levelTone(it.Level)))
+	}
+	head = append(head, oneLine(it.Title, ui.TypeBody))
+	var state []core.Node
+	switch it.State {
+	case "working":
+		state = busyLine("Approving and merging…")
+	case "reading":
+		state = busyLine("Checking GitHub…")
+	case "done", "skipped":
+		state = []core.Node{grown(toned(cx, it.Line, it.Tone))}
+	default:
+		if it.Facts != "" {
+			state = append(state, caption(it.Facts))
+		}
+		if it.Line != "" {
+			state = append(state, grown(toned(cx, it.Line, it.Tone)))
+		}
+	}
+	return core.View{TestID: "merge-item-" + it.Ref, Style: core.Style{Gap: workspaceui.SpaceXS}, Children: []core.Node{row(head...), row(state...)}}
+}
+
+// Settings > GitHub: the App's sign-in, the preflight, Batches, and the
+// journal.
+
+// githubSettingsPage is Settings > GitHub.
+func (a *App) githubSettingsPage() ui.SettingsCategory {
+	page := ui.SettingsCategory{ID: "github", Title: "GitHub", Icon: lucide.GitBranch}
+	if !a.ghOn() {
+		page.Groups = []ui.SettingsGroup{{ID: "keyring", Items: []ui.SettingsItem{{ID: "keyring", Title: "Approve + merge",
+			Description: "Approve + merge needs the desktop keyring.", Keywords: []string{"approve", "merge", "keyring", "pull", "request"}}}}}
+		return page
+	}
+	page.Groups = []ui.SettingsGroup{
+		{ID: "sign-in", Title: "Sign-in", Items: []ui.SettingsItem{{ID: "sign-in", Title: "The GitHub App " + github.AppName,
+			Keywords: []string{"approve", "merge", "token", "pull", "request", "keyring", "sign", "device", "code", "journal", "lock"}, Stacked: true,
+			Control: core.View{Style: core.Style{Gap: workspaceui.SpaceM}, Children: []core.Node{a.journalSettings(), a.signInSettings()}}}}},
+		{ID: "preflight", Title: "Preflight", Items: []ui.SettingsItem{{ID: "preflight", Title: "Preflight",
+			Description: "A read of the rules, rulesets, branch and PR of each ready repository", Keywords: []string{"preflight", "rules", "bypass", "permission"},
+			Stacked: true, Control: a.preflightSettings()}}},
+		{ID: "batches", Title: "Batches", Items: []ui.SettingsItem{{ID: "batches", Title: "Batches",
+			Description: fmt.Sprintf("Check boxes on eligible cards, Select all eligible, and Approve + merge N (up to %d). risk:high is never in a batch.", batchMax),
+			Keywords:    []string{"batch", "select", "approve", "merge"},
+			Control: ui.Switch{Label: "Batches", Checked: follow(a, func() bool { return a.settings.GitHubBatches }), OnChange: func(on bool) {
+				a.settings.GitHubBatches = on
+				if !on {
+					clear(a.gh.sel)
+				}
+				a.saveSettings()
+				a.changed()
+			}}}}},
+	}
+	return page
+}
+
+// signInLook is where the App's sign-in is, in plain values.
+type signInLook struct {
+	// Case is "keyring", "held", "unsaved", "delete", "opening", "code",
+	// "busy", "none" or "signed-in".
+	Case    string
+	KeyErr  string
+	Why     string
+	Label   string
+	Cancel  bool
+	Reason  string
+	Fail    string
+	Legacy  bool
+	Code    string
+	Expires time.Time
+	Summary string
+	Owners  []ownerLine
+	Busy    bool
+}
+
+// ownerLine is 1 owner's problem or note under the summary.
+type ownerLine struct {
+	Text string
+	Bad  bool
+}
+
+func (a *App) signInLookOf() signInLook {
+	a.syncStatus()
+	st := a.gh.status
+	switch {
+	case a.gh.keyErr != "":
+		return signInLook{Case: "keyring", KeyErr: a.gh.keyErr}
+	case a.gh.held:
+		return signInLook{Case: "held"}
+	case st.Unsaved:
+		return signInLook{Case: "unsaved"}
+	case st.DeleteFailed && !st.SignedIn:
+		why := "Signed out for this run, but the keyring still holds the sign-in"
+		if a.gh.deleteWhy != "" {
+			why += ": " + a.gh.deleteWhy
+		}
+		return signInLook{Case: "delete", Why: why}
+	case a.gh.phase == signInOpening:
+		return signInLook{Case: "opening"}
+	case a.gh.phase == signInCode:
+		return signInLook{Case: "code", Code: a.gh.code.UserCode, Expires: a.gh.code.Expires}
+	case a.busySignIn():
+		label := "checking the sign-in…"
+		if a.gh.phase == signInStarting {
+			label = "asking GitHub for a code…"
+		}
+		if a.gh.phase == signInSaving {
+			label = "Saving…"
+		}
+		// Cancel is off only while saving.
+		return signInLook{Case: "busy", Label: label, Cancel: a.gh.phase != signInSaving}
+	case !st.SignedIn:
+		return signInLook{Case: "none", Reason: st.Reason, Fail: a.gh.fail, Legacy: a.gh.legacy}
+	}
+	parts := []string{"Signed in as " + st.Login + " through " + github.AppName}
+	for _, owner := range githubOwners {
+		parts = append(parts, owner+": "+a.ownerWord(owner))
+	}
+	again := st.RefreshExpires.In(a.opts.Now().Location()).Format("2006-01-02 15:04")
+	parts = append(parts, "sign in again by "+again)
+	v := signInLook{Case: "signed-in", Summary: strings.Join(parts, " · "), Fail: a.gh.fail, Busy: a.preflightBusy()}
+	for _, owner := range githubOwners {
+		o := a.gh.owners[owner]
+		if o.known && o.reason != "" {
+			v.Owners = append(v.Owners, ownerLine{Text: owner + ": " + o.reason, Bad: true})
+		}
+		if o.note != "" {
+			v.Owners = append(v.Owners, ownerLine{Text: owner + ": " + o.note})
+		}
+	}
+	return v
+}
+
+// problem is a line of the settings that says what went wrong.
+func problem(text string) core.Node {
+	return workspaceui.Banner{Tone: workspaceui.Danger, Icon: lucide.CircleAlert, Text: text}
+}
+
+// signInSettings draws where the App's sign-in is, and what it offers.
+func (a *App) signInSettings() core.Node {
+	return derive(a, a.ui.cx, a.signInLookOf, func(cx *core.Scope, v signInLook) core.Node {
+		var out []core.Node
+		switch v.Case {
+		case "keyring":
+			out = append(out, muted(cx, "Approve + merge needs the desktop keyring."), problem(v.KeyErr))
+		case "held":
+			out = append(out, muted(cx, "another Pocket holds the GitHub sign-in. Approve + merge is off in this window."))
+		case "unsaved":
+			out = append(out, problem("the keyring did not keep the new GitHub sign-in"), a.signInButtons("Save again", a.githubSaveAgain))
+		case "delete":
+			out = append(out, problem(v.Why), a.signInButtons("Delete again", a.githubDeleteAgain))
+		case "opening":
+			// Open has not answered: no button until it does, because a
+			// sign-in without the lock could write the keyring.
+			out = append(out, row(busyLine("Opening the GitHub sign-in…")...))
+		case "code":
+			out = append(out, a.codeSettings(cx, v))
+		case "busy":
+			line := busyLine(v.Label)
+			if v.Cancel {
+				line = append(line, button("Cancel", a.on(a.cancelSignIn)))
+			}
+			out = append(out, row(line...))
+		case "none":
+			if v.Reason != "" {
+				out = append(out, problem(v.Reason+": sign in again"))
+			}
+			if v.Fail != "" {
+				out = append(out, problem(v.Fail))
+			}
+			if v.Legacy {
+				out = append(out, muted(cx, "Pocket now signs in through its GitHub App. Sign in, then delete your 2 old fine-grained tokens on GitHub."))
+			}
+			out = append(out, row(primary("Sign in with GitHub", a.on(a.githubSignIn))))
+		default:
+			out = append(out, a.signedInSettings(cx, v))
+		}
+		return core.View{TestID: "github-sign-in", Style: core.Style{Gap: workspaceui.SpaceS}, Children: out}
+	})
+}
+
+// codeSettings shows the device code, with the time left and Cancel.
+func (a *App) codeSettings(cx *core.Scope, v signInLook) core.Node {
+	// The time left counts down each second while the code shows.
+	tick := core.NewSignal(cx, 0)
+	var arm func()
+	arm = func() { cx.AfterFunc(time.Second, func() { tick.Set(tick.GetUntracked() + 1); arm() }) }
+	arm()
+	left := func() string {
+		tick.Get()
+		return "Time left: " + max(v.Expires.Sub(a.opts.Now()).Round(time.Second), 0).String()
+	}
+	code := v.Code
+	return core.View{Style: core.Style{Gap: workspaceui.SpaceS}, Children: []core.Node{
+		muted(cx, "Enter this code only here, now. Check that GitHub names "+github.AppName+"."),
+		core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceM, Wrap: core.Wrap}, Children: []core.Node{
+			core.Text{TestID: "github-code", Content: code, Style: ui.TypeCode.Merge(ui.TypeHeading), Selectable: core.SelectableOn},
+			button("Copy code", func() {
+				cx.SetClipboard(code)
+				a.toast("The code is on the clipboard")
+			}),
+			button("Open github.com/login/device", func() { a.openURL(deviceURL) }),
+		}},
+		core.Text{ContentFunc: left, Style: ui.TypeCaption},
+		row(button("Cancel", a.on(a.cancelSignIn))),
+	}}
+}
+
+// signedInSettings shows the sign-in, each owner's state, the preflight and
+// Sign out.
+func (a *App) signedInSettings(cx *core.Scope, v signInLook) core.Node {
+	out := []core.Node{body(v.Summary)}
+	for _, o := range v.Owners {
+		if o.Bad {
+			out = append(out, problem(o.Text))
+		} else {
+			out = append(out, caption(o.Text))
+		}
+	}
+	if v.Fail != "" {
+		out = append(out, problem(v.Fail))
+	}
+	var buttons []core.Node
+	if v.Busy {
+		buttons = append(buttons, ui.Spinner{Size: busyMark, Label: "Running the preflight"})
+	}
+	buttons = append(buttons,
+		ui.Button{Text: "Run preflight", Label: "Run preflight", Variant: ui.ButtonSecondary, Disabled: func() bool { return v.Busy },
+			OnPress: a.on(a.githubPreflight)},
+		button("Sign out", a.on(a.githubSignOut)))
+	out = append(out, row(buttons...),
+		muted(cx, "Sign out forgets the sign-in on this desktop. To end it on GitHub: Settings > Applications > Authorized GitHub Apps > "+
+			github.AppName+" > Revoke."))
+	return core.View{Style: core.Style{Gap: workspaceui.SpaceS}, Children: out}
+}
+
+// signInButtons draws 1 recovery button and Sign out.
+func (a *App) signInButtons(label string, act func()) core.Node {
+	return row(button(label, a.on(act)), button("Sign out", a.on(a.githubSignOut)))
+}
+
+// preflightLook is the preflight's tables, in plain values.
+type preflightLook struct {
+	Owners []preflightOwner
+}
+
+// preflightOwner is the preflight table of 1 owner.
+type preflightOwner struct {
+	Owner string
+	Err   string
+	Empty bool
+	Rows  []preflightLine
+}
+
+// preflightLine is 1 row of the table, in words.
+type preflightLine struct {
+	Repo, Readable, Bypass, Classic, Why string
+}
+
+// preflightSettings draws the preflight's tables, 1 owner at a time.
+func (a *App) preflightSettings() core.Node {
+	return derive(a, a.ui.cx, func() preflightLook {
+		var v preflightLook
+		yes := map[bool]string{true: "yes", false: "no"}
+		for _, owner := range githubOwners {
+			pf := a.gh.preflight[owner]
+			if pf == nil {
+				continue
+			}
+			po := preflightOwner{Owner: owner, Err: pf.err, Empty: len(pf.rows) == 0 && !pf.busy && pf.err == ""}
+			for _, r := range pf.rows {
+				why := r.Reason
+				if r.Missing != "" {
+					why = r.Missing + ": " + why
+				}
+				po.Rows = append(po.Rows, preflightLine{Repo: r.Repo, Readable: yes[r.Readable], Bypass: firstNonEmpty(r.Bypass, "—"),
+					Classic: yes[r.Classic], Why: firstNonEmpty(why, "ready")})
+			}
+			v.Owners = append(v.Owners, po)
+		}
+		return v
+	}, func(cx *core.Scope, v preflightLook) core.Node {
+		if len(v.Owners) == 0 {
+			return caption("Run preflight reads 1 ready PR of each repository of each ready owner")
+		}
+		var out []core.Node
+		for _, po := range v.Owners {
+			part := []core.Node{core.Text{Content: "Preflight: " + po.Owner, Style: ui.TypeLabel, Role: core.RoleHeader}}
+			if po.Err != "" {
+				part = append(part, problem(po.Err))
+			}
+			switch {
+			case po.Empty:
+				part = append(part, caption("no ready PR of "+po.Owner+" to read"))
+			case len(po.Rows) > 0:
+				part = append(part, preflightTable(cx, po.Rows))
+			}
+			out = append(out, core.View{Style: core.Style{Gap: workspaceui.SpaceS}, Children: part})
+		}
+		return core.View{TestID: "github-preflight", Style: core.Style{Gap: workspaceui.SpaceM}, Children: out}
+	})
+}
+
+// journalSettings shows a journal that keeps the buttons off, with the
+// owner's way out.
+func (a *App) journalSettings() core.Node {
+	type look struct {
+		Off   bool
+		Why   string
+		State int
+	}
+	return derive(a, a.ui.cx, func() look {
+		j := a.gh.j
+		if j == nil || j.ok() {
+			return look{}
+		}
+		return look{Off: true, Why: j.why, State: j.state}
+	}, func(cx *core.Scope, v look) core.Node {
+		if !v.Off {
+			return nil
+		}
+		out := []core.Node{problem("Approve + merge is off: " + v.Why + ".")}
+		switch v.State {
+		case journalCorrupt:
+			out = append(out, row(button("Start a new journal", a.on(func() {
+				j := a.gh.j
+				if j == nil {
+					return
+				}
+				if err := j.startNew(); err != nil {
+					a.console.Add(levelError, "github", "Starting a new journal: "+err.Error())
+				}
+				a.invalidateDerived()
+				a.ghPreviewReady()
+			}))))
+		case journalLocked:
+			out = append(out, row(ui.Tooltip{Text: "Only when no other Pocket runs: a crash left the lock", Trigger: button("Release the journal lock", a.on(func() {
+				j := a.gh.j
+				if j == nil {
+					return
+				}
+				j.releaseLock()
+				a.invalidateDerived()
+				if j.ok() {
+					a.reconcileJournal()
+					a.ghPreviewReady()
+				}
+			}))}))
+		}
+		return core.View{TestID: "github-journal", Style: core.Style{Gap: workspaceui.SpaceS}, Children: out}
+	})
+}
+
+// preflightColumns are the widths of the preflight table's short columns:
+// the repository's, then readable, bypass and classic protection.
+var preflightColumns = []core.Points{150, 58, 58, 58}
+
+// preflightTable is the preflight's rows: repository, readable, bypass,
+// classic protection, and the missing permission or reason.
+func preflightTable(cx *core.Scope, rows []preflightLine) core.Node {
+	colors := ui.ColorsOf(cx)
+	cell := func(i int, s string, head bool) core.Node {
+		t := core.Text{Content: s, Style: ui.TypeCaption}
+		if head {
+			t.Style = ui.TypeLabel
+			t.StyleFunc = ui.Colored(colors.Muted)
+		}
+		if i < len(preflightColumns) {
+			t.MaxLines = 1
+			t.Style = t.Style.Merge(core.Style{Width: core.Pt(preflightColumns[i]), FlexShrink: 0})
+		} else {
+			t.Selectable = core.SelectableOn
+			t.Style = t.Style.Merge(core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)})
+		}
+		return t
+	}
+	line := func(cells []string, head bool) core.Node {
+		var out []core.Node
+		for i, c := range cells {
+			out = append(out, cell(i, c, head))
+		}
+		return core.View{Style: core.Style{Direction: core.Row, Gap: workspaceui.SpaceS, AlignItems: core.AlignStart}, Children: out}
+	}
+	out := []core.Node{line([]string{"Repository", "Readable", "Bypass", "Classic", "Missing permission / reason"}, true)}
+	for _, r := range rows {
+		out = append(out, line([]string{r.Repo, r.Readable, r.Bypass, r.Classic, r.Why}, false))
+	}
+	return workspaceui.Card{Children: out}
+}
