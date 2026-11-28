@@ -195,6 +195,9 @@ type Block struct {
 	ID       string         `json:"id,omitempty"`
 	Name     string         `json:"name,omitempty"`
 	Args     map[string]any `json:"args,omitempty"`
+	// Clipped names the arguments of a call the view sent shortened, with
+	// each one's whole length; the entry read in full has them whole.
+	Clipped map[string]int `json:"clipped,omitempty"`
 	// From, in a live delta, is how many characters of the kept block
 	// this one's text goes on from.
 	From *int `json:"from,omitempty"`
@@ -223,11 +226,13 @@ type Entry struct {
 	Name       string          `json:"name,omitempty"`
 	IsError    bool            `json:"isError,omitempty"`
 	Details    json.RawMessage `json:"details,omitempty"`
-	Clipped    int             `json:"clipped,omitempty"`
-	Summary    string          `json:"summary,omitempty"`
-	Title      string          `json:"title,omitempty"`
-	File       string          `json:"file,omitempty"`
-	EntryKind  string          `json:"entryKind,omitempty"`
+	// Clipped is a tool result's whole length when the view sent its text
+	// shortened.
+	Clipped   int    `json:"clipped,omitempty"`
+	Summary   string `json:"summary,omitempty"`
+	Title     string `json:"title,omitempty"`
+	File      string `json:"file,omitempty"`
+	EntryKind string `json:"entryKind,omitempty"`
 	// Source is the extension that wrote a turn note.
 	Source string `json:"source,omitempty"`
 	// Shell and command entries.
@@ -236,6 +241,9 @@ type Entry struct {
 	Output  string `json:"output,omitempty"`
 	Code    *int   `json:"code,omitempty"`
 	Status  string `json:"status,omitempty"`
+	// Truncated is a shell or command entry's whole output length when
+	// the view sent its output shortened.
+	Truncated int `json:"truncated,omitempty"`
 }
 
 // ToolSlot is a tool call at work in the live run.

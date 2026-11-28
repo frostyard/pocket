@@ -130,22 +130,31 @@ func TestUserRowShowsFilesWithoutText(t *testing.T) {
 	}
 }
 
-func TestUserRowShowsImageCount(t *testing.T) {
+// A message's images show as thumbnails, one for each image it carried.
+func TestUserRowShowsImageThumbnails(t *testing.T) {
 	app, _ := sessionWindow(t,
 		&pocket.Entry{ID: 77, Kind: "user", Images: 1},
 		&pocket.Entry{ID: 78, Kind: "user", Images: 3})
-	if !hasText(app, "1 image") || !hasText(app, "3 images") {
-		t.Fatalf("images-only rows show no image count: %q", app.Texts())
+	for _, id := range []string{"picture-77-0", "picture-78-0", "picture-78-1", "picture-78-2"} {
+		if !app.Exists("id:" + id) {
+			t.Errorf("images-only rows show no %s: %q", id, app.Texts())
+		}
+	}
+	if app.Exists("id:picture-77-1") {
+		t.Error("a message of 1 image shows 2")
 	}
 }
 
 func TestUserRowShowsTextFilesAndImages(t *testing.T) {
 	app, _ := sessionWindow(t,
 		&pocket.Entry{ID: 77, Kind: "user", Text: "Look at these", Files: []string{"report.pdf", "/tmp/x/photo.png"}, Images: 2})
-	for _, want := range []string{"Look at these", "report.pdf", "photo.png", "2 images", "Brian (you)"} {
+	for _, want := range []string{"Look at these", "report.pdf", "photo.png", "Brian (you)"} {
 		if !hasText(app, want) {
 			t.Errorf("mixed row lacks %q: %q", want, app.Texts())
 		}
+	}
+	if !app.Exists("id:picture-77-1") {
+		t.Errorf("mixed row lacks its 2 images: %q", app.Texts())
 	}
 }
 
@@ -197,12 +206,12 @@ func TestUserRowKeepsCaseDistinctFiles(t *testing.T) {
 	}
 }
 
-// A file named like the image pill's label does not share its identity.
+// A file named like an image does not take the image's place.
 func TestUserRowFileNamedImages(t *testing.T) {
 	app, _ := sessionWindow(t,
 		&pocket.Entry{ID: 77, Kind: "user", Files: []string{"images"}, Images: 1})
-	if countText(app, "images") < 1 || !hasText(app, "1 image") {
-		t.Fatalf("row lacks the file or the image count: %q", app.Texts())
+	if countText(app, "images") < 1 || !app.Exists("id:picture-77-0") {
+		t.Fatalf("row lacks the file or the image: %q", app.Texts())
 	}
 }
 

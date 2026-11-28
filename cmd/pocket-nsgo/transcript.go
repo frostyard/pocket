@@ -44,6 +44,8 @@ type transcript struct {
 	// closed holds what the person closed that opens by itself.
 	closed  map[string]bool
 	earlier bool
+	// acts is what the entry actions hold for this visit (entry_actions.go).
+	acts *entryActs
 }
 
 // itemKind says what a transcript row shows.
@@ -75,6 +77,8 @@ type item struct {
 	md    string
 	calls []call
 	at    time.Time
+	// block is the index of a text row's block in its message.
+	block int
 }
 
 // call is a tool call with what came of it.
@@ -84,6 +88,8 @@ type call struct {
 	slot   *pocket.ToolSlot
 	asked  *pocket.Approval
 	at     time.Time
+	// entry is the message that made the call; 0 for a live one.
+	entry int
 }
 
 // callPos is where one folded call sits in the rows.
@@ -170,7 +176,7 @@ func buildItems(v *pocket.View) []item {
 		if group == nil {
 			group = &item{kind: itemTools, key: fmt.Sprintf("g:%d:%s", e.ID, b.ID), entry: e, at: e.At.Time()}
 		}
-		group.calls = append(group.calls, call{block: b, result: results[b.ID], slot: v.Slot(b.ID), asked: v.ApprovalFor(b.ID), at: e.At.Time()})
+		group.calls = append(group.calls, call{block: b, result: results[b.ID], slot: v.Slot(b.ID), asked: v.ApprovalFor(b.ID), at: e.At.Time(), entry: e.ID})
 	}
 	for _, e := range v.Rows() {
 		switch e.Kind {
@@ -197,7 +203,7 @@ func buildItems(v *pocket.View) []item {
 						continue
 					}
 					flush()
-					items = append(items, item{kind: itemText, key: fmt.Sprintf("t:%d:%d", e.ID, i), entry: e, text: b.Text, md: linkDeskIDs(b.Text), at: e.At.Time()})
+					items = append(items, item{kind: itemText, key: fmt.Sprintf("t:%d:%d", e.ID, i), entry: e, text: b.Text, md: linkDeskIDs(b.Text), at: e.At.Time(), block: i})
 				}
 			}
 			if e.Error != "" || e.StopReason == "error" {
@@ -371,7 +377,7 @@ func toolsTitle(calls []call) string {
 	counts := map[string]int{}
 	var order []string
 	for _, cl := range calls {
-		n := cl.block.Name
+		n := callKind(cl.block)
 		if counts[n] == 0 {
 			order = append(order, n)
 		}
@@ -391,13 +397,16 @@ func toolsTitle(calls []call) string {
 // toolLine says one call in a line: its name and what it works on.
 func toolLine(b pocket.Block) string {
 	if s := toolSubject(b); s != "" {
-		return b.Name + " · " + truncate(firstLine(s), 120)
+		return callName(b) + " · " + truncate(firstLine(s), 120)
 	}
-	return b.Name
+	return callName(b)
 }
 
 // toolSubject picks the argument that says what a call works on.
 func toolSubject(b pocket.Block) string {
+	if b.Name == "team_memory" {
+		return memorySubject(b)
+	}
 	for _, k := range []string{"command", "path", "file_path", "pattern", "query", "url", "name", "agent", "task", "description"} {
 		if v, ok := b.Args[k].(string); ok && v != "" {
 			return v
@@ -434,6 +443,8 @@ func toolIcon(name string) string {
 		return "pocket-desk"
 	case "browser", "web_fetch", "fetch":
 		return "link"
+	case "team_memory":
+		return "pocket-lesson"
 	}
 	return "pocket-tool"
 }
@@ -640,22 +651,37 @@ type rowValue struct {
 	Icon         string
 	// Loading is set while earlier messages load.
 	Loading bool
-	User    userValue
-	Shell   shellValue
+	// Entry is the row's message; Fork says "Fork from here" goes under it.
+	Entry int
+	Fork  bool
+	User  userValue
+	Shell shellValue
 }
 
 // userValue is what a person's message shows.
 type userValue struct {
 	Name, At string
 	Mine     bool
-	// Words is the message's Markdown without the files it lists.
-	Words  string
-	Files  []string
-	Images int
+	// Words is the message's Markdown without the files it lists; Text
+	// its words as written, which Edit and send again starts from.
+	Words, Text string
+	Files       []string
+	// Entry is the message; Branch says it may be sent again in a new
+	// session.
+	Entry    int
+	Branch   bool
+	Pictures []pictureValue
 }
 
-// shellValue is what a shell command run in the session shows.
-type shellValue struct{ Command, By, Status, Output string }
+// shellValue is what a shell command run in the session shows: Short
+// while its output is shortened and not read in full, Busy while it is
+// read, Err when that failed.
+type shellValue struct {
+	Command, By, Status, Output string
+	Entry                       int
+	Short, Busy                 bool
+	Err                         string
+}
 
 // rowCell is the cell of row r: the row, centred at the reading width,
 // framed while Find chose it.
@@ -701,7 +727,12 @@ func (a *App) rowValueOf(it *item) rowValue {
 			v.Icon = "pocket-night"
 		}
 		v.Title, v.Aside, v.MD = truncate(first, 140), clock(it.at), it.md
-	case itemText, itemCompaction:
+	case itemText:
+		v.MD = it.md
+		if it.entry != nil && a.mayBranch() && forkable(it) {
+			v.Entry, v.Fork = it.entry.ID, true
+		}
+	case itemCompaction:
 		v.MD = it.md
 	case itemThinking:
 		v.Text, v.Title = it.text, "Thought"
@@ -714,7 +745,14 @@ func (a *App) rowValueOf(it *item) rowValue {
 		v.Text, v.Title = it.text, "Note for Pi from "+firstNonEmpty(it.entry.Source, "an extension")+":"
 	case itemShell:
 		e := it.entry
-		v.Shell = shellValue{Command: firstLine(e.Command), By: e.By, Status: e.Status, Output: e.Output}
+		v.Shell = shellValue{Command: firstLine(e.Command), By: e.By, Status: e.Status, Output: e.Output, Entry: e.ID}
+		busy, err, full := a.fullState(e.ID)
+		switch {
+		case full != nil:
+			v.Shell.Output = full.Output
+		case e.Truncated > 0:
+			v.Shell.Short, v.Shell.Busy, v.Shell.Err = true, busy, err
+		}
 	}
 	return v
 }
@@ -728,10 +766,11 @@ func (a *App) userValueOf(it *item) userValue {
 	u := userValue{Name: name, Mine: mine, At: clock(it.at), Files: attachments(it.entry, legacy)}
 	// A message can carry only attachments, with no words of its own.
 	if strings.TrimSpace(text) != "" {
-		u.Words = words
+		u.Words, u.Text = words, text
 	}
 	if it.entry != nil {
-		u.Images = it.entry.Images
+		u.Entry, u.Branch = it.entry.ID, a.mayBranch()
+		u.Pictures = a.picturesOf(it.entry.ID, it.entry.Images)
 	}
 	return u
 }
@@ -747,6 +786,9 @@ func (a *App) itemView(cx *core.Scope, v rowValue, at func() *item) core.Node {
 	case itemReport:
 		return a.reportRow(cx, v)
 	case itemText:
+		if v.Fork {
+			return core.View{Style: core.Style{MinWidth: core.Pt(0)}, Children: []core.Node{a.markdown(v.MD), a.forkButton(v.Entry)}}
+		}
 		return a.markdown(v.MD)
 	case itemThinking:
 		return a.thinkingRow(cx, v)
@@ -771,7 +813,7 @@ func (a *App) itemView(cx *core.Scope, v rowValue, at func() *item) core.Node {
 		md := v.MD
 		return a.disclosureRow(cx, v.Key, "edit-clear-all", "Context compacted", "", v.Open, func(*core.Scope) core.Node { return a.markdown(md) })
 	case itemShell:
-		return shellRow(cx, v.Shell)
+		return a.shellRow(cx, v.Shell)
 	case itemLive:
 		return a.liveRow(cx)
 	}
@@ -813,19 +855,22 @@ func (a *App) userRow(cx *core.Scope, u userValue) core.Node {
 	if u.At != "" {
 		head = append(head, muted(cx, u.At))
 	}
+	if u.Branch {
+		head = append(head, core.View{Style: core.Style{FlexGrow: 1}}, a.messageActions(u.Entry, u.Text))
+	}
 	content := []core.Node{row(head...)}
 	if u.Words != "" {
 		content = append(content, a.markdown(u.Words))
 	}
-	if len(u.Files) > 0 || u.Images > 0 {
+	if len(u.Files) > 0 {
 		var pills []core.Node
 		for _, f := range u.Files {
 			pills = append(pills, iconPill(cx, "mail-attachment", baseName(f), f))
 		}
-		if u.Images > 0 {
-			pills = append(pills, iconPill(cx, "insert-image", plural(u.Images, "image", "images"), ""))
-		}
 		content = append(content, core.View{Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: workspaceui.SpaceXS}, Children: pills})
+	}
+	if len(u.Pictures) > 0 {
+		content = append(content, a.pictures(cx, u.Entry, u.Pictures))
 	}
 	return core.View{TestID: "user-row", Style: core.Style{Direction: core.Row, AlignItems: core.AlignStart, Gap: workspaceui.SpaceM, Padding: core.All(workspaceui.SpaceM),
 		CornerRadius: ui.RadiusCard, BorderWidth: 1},
@@ -1038,6 +1083,12 @@ type callValue struct {
 	Code       string
 	Diff, Path string
 	Output     string
+	// Read lists the entries to read in full while the view sent the call
+	// or its result shortened; Busy while they are read, Err when that
+	// failed.
+	Read []int
+	Busy bool
+	Err  string
 }
 
 // callRow is one call: a line that opens to show the command and what
@@ -1049,26 +1100,29 @@ func (a *App) callRow(cx *core.Scope, id string, get func() *call) core.Node {
 		if cl == nil {
 			return callValue{}
 		}
-		b := cl.block
-		v := callValue{Found: true, Name: b.Name, Line: toolLine(b), Icon: toolIcon(b.Name), State: callState(*cl), Open: a.tr.open[key]}
+		// What the view sent shortened shows whole once read in full.
+		b, result, read, busy, err := a.callInFull(*cl)
+		v := callValue{Found: true, Name: callName(b), Line: toolLine(b), Icon: toolIcon(b.Name), State: callState(*cl), Open: a.tr.open[key]}
 		if s := toolSubject(b); s != "" {
 			v.Subject = truncate(firstLine(s), 140)
 		}
 		if !v.Open {
 			return v
 		}
+		v.Read, v.Busy, v.Err = read, busy, err
 		if cmd, ok := b.Args["command"].(string); ok && strings.Contains(cmd, "\n") {
 			v.Code = cmd
-		} else if len(b.Args) > 0 && toolSubject(b) == "" {
+		} else if len(b.Args) > 0 && (toolSubject(b) == "" || len(cl.block.Clipped) > 0) {
+			// Arguments the view shortened show, shortened or whole.
 			js, _ := json.MarshalIndent(b.Args, "", "  ")
 			v.Code = string(js)
 		}
 		switch {
-		case cl.result != nil:
-			if diff := diffOf(cl.result.Details); diff != "" {
+		case result != nil:
+			if diff := diffOf(result.Details); diff != "" {
 				v.Diff, v.Path = diff, firstNonEmpty(stringArg(b, "path"), stringArg(b, "file_path"))
-			} else if strings.TrimSpace(cl.result.Text) != "" {
-				v.Output = cl.result.Text
+			} else if strings.TrimSpace(result.Text) != "" {
+				v.Output = result.Text
 			}
 		case cl.slot != nil && cl.slot.Output != "":
 			v.Output = cl.slot.Output
@@ -1101,6 +1155,10 @@ func (a *App) callRow(cx *core.Scope, id string, get func() *call) core.Node {
 				body = append(body, diffBox(cx, v.Path, v.Diff))
 			case v.Output != "":
 				body = append(body, codeBox(cx, v.Output, outputHeight))
+			}
+			if len(v.Read) > 0 {
+				read := v.Read
+				body = append(body, a.showAll(cx, "show-all-"+key, v.Busy, v.Err, func() { a.readFull(read...) }))
 			}
 			if len(body) > 0 {
 				children = append(children, core.View{Style: core.Style{Gap: workspaceui.SpaceS,
@@ -1255,8 +1313,9 @@ func editPatch(path, diff string) (string, int, bool) {
 	return b.String(), count, true
 }
 
-// shellRow is a shell command run in the session, and its output.
-func shellRow(cx *core.Scope, s shellValue) core.Node {
+// shellRow is a shell command run in the session, and its output; one
+// the view sent shortened reads in full on Show all.
+func (a *App) shellRow(cx *core.Scope, s shellValue) core.Node {
 	colors := ui.ColorsOf(cx)
 	head := []core.Node{
 		ui.Icon(transcriptIcon("pocket-terminal"), trIconSize, colors.Muted),
@@ -1272,6 +1331,10 @@ func shellRow(cx *core.Scope, s shellValue) core.Node {
 	if strings.TrimSpace(s.Output) != "" {
 		children = append(children, codeBox(cx, s.Output, shellHeight))
 	}
+	if s.Short {
+		entry := s.Entry
+		children = append(children, a.showAll(cx, fmt.Sprintf("show-all-%d", entry), s.Busy, s.Err, func() { a.readFull(entry) }))
+	}
 	return core.View{TestID: "shell-row", Style: core.Style{Gap: workspaceui.SpaceXS, MinWidth: core.Pt(0)}, Children: children}
 }
 
@@ -1279,6 +1342,8 @@ func shellRow(cx *core.Scope, s shellValue) core.Node {
 // which its views follow as it streams.
 type liveValue struct {
 	Limit, Retry string
+	// TryNow offers Try now on the wait for a usage limit.
+	TryNow bool
 	// Texts are the indexes of the text blocks of the message being
 	// written.
 	Texts    []int
@@ -1334,8 +1399,12 @@ func (a *App) liveRow(cx *core.Scope) core.Node {
 		v := a.view
 		live := v.Live
 		var out liveValue
-		if live.Limit != nil {
-			out.Limit = fmt.Sprintf("Waiting for a usage limit. %s: %s. Pi tries again at %s.", live.Limit.Provider, live.Limit.Reason, clock(live.Limit.Until.Time()))
+		if l := live.Limit; l != nil {
+			out.Limit = fmt.Sprintf("Waiting for a usage limit. %s: %s. Pi tries again at %s.", l.Provider, l.Reason, clock(l.Until.Time()))
+			if l.Probing {
+				out.Limit = fmt.Sprintf("Waiting for a usage limit. %s: %s. Pi is trying now.", l.Provider, l.Reason)
+			}
+			out.TryNow = a.canSteer() && !l.Probing && (a.tr.acts == nil || !a.tr.acts.retrying)
 		}
 		if live.Generation != nil && live.Generation.Retry != nil {
 			out.Retry = "Retrying: " + live.Generation.Retry.Error
@@ -1361,7 +1430,11 @@ func (a *App) liveRow(cx *core.Scope) core.Node {
 		colors := ui.ColorsOf(cx)
 		var children []core.Node
 		if v.Limit != "" {
-			children = append(children, workspaceui.Banner{Tone: workspaceui.Warning, Icon: lucide.Hourglass, Text: v.Limit})
+			b := workspaceui.Banner{Tone: workspaceui.Warning, Icon: lucide.Hourglass, Text: v.Limit}
+			if v.TryNow {
+				b.Action, b.OnAction = "Try now", a.on(a.tryLimitNow)
+			}
+			children = append(children, core.View{TestID: "limit-banner", Children: []core.Node{b}})
 		}
 		if v.Retry != "" {
 			children = append(children, toned(cx, v.Retry, workspaceui.Warning))
@@ -1429,6 +1502,8 @@ func transcriptIcon(name string) func() *core.SVG {
 		return lucide.Image
 	case "pocket-waiting":
 		return lucide.Hourglass
+	case "pocket-lesson":
+		return lucide.KeyRound
 	}
 	return lucide.Wrench
 }

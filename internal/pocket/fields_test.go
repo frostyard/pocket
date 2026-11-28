@@ -520,3 +520,21 @@ func TestViewUpdateNewFieldDriftKeepsTheRest(t *testing.T) {
 		t.Fatalf("held %q", v.SubagentsHeld)
 	}
 }
+
+// The view marks what it sent shortened (projection.ts: a shell or command
+// entry's truncated, a tool result's clipped, a call's clipped arguments),
+// which a client reads in full with GET entry/:id.
+func TestEntryDecodesShortenedMarkers(t *testing.T) {
+	var got []Entry
+	err := Decode([]byte(`[
+		{"id":3,"kind":"shell","command":"make test","output":"…tail","truncated":24000},
+		{"id":4,"kind":"toolResult","callId":"c1","name":"read","text":"start","isError":false,"clipped":9000},
+		{"id":5,"kind":"assistant","blocks":[{"type":"toolCall","id":"c2","name":"write","args":{"path":"a.go","content":"pack"},"clipped":{"content":12000}}]}
+	]`), &got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0].Truncated != 24000 || got[1].Clipped != 9000 || got[2].Blocks[0].Clipped["content"] != 12000 {
+		t.Fatalf("shortened markers %+v", got)
+	}
+}
