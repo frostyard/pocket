@@ -22,6 +22,10 @@ type prefs struct {
 	page      *core.Signal[string]
 	quietFrom *core.Signal[string]
 	quietTo   *core.Signal[string]
+	// server are the server's settings being changed; spend is Settings >
+	// Spend (spend.go).
+	server serverEdits
+	spend  spending
 }
 
 var finishedChoices = []struct{ value, label string }{
@@ -44,6 +48,8 @@ const (
 func (a *App) openSettings(page string) {
 	a.ui.settingsPage = page
 	a.syncPrefs()
+	// Spend is read again each time Settings opens.
+	a.prefs.spend.stale = true
 	a.ui.settingsOpen.Set(true)
 }
 
@@ -90,7 +96,8 @@ func (a *App) settingsDialog(cx *core.Scope) core.Node {
 			Categories: []ui.SettingsCategory{
 				a.notificationSettings(cx),
 				a.appearanceSettings(),
-				a.serverSettings(),
+				a.serverSettings(cx),
+				a.spendSettings(cx),
 				a.githubSettingsPage(),
 				a.aboutSettings(),
 			}}}}}}
@@ -228,9 +235,10 @@ func (a *App) appearance() core.Appearance {
 	return core.AppearanceSystem
 }
 
-// serverSettings is Settings > Server: what Pocket is connected to, and
-// Sign out.
-func (a *App) serverSettings() ui.SettingsCategory {
+// serverSettings is Settings > Server: what Pocket is connected to, Sign
+// out, and the server's own settings, which the owner changes and others
+// read (server_settings.go).
+func (a *App) serverSettings(cx *core.Scope) ui.SettingsCategory {
 	var items []ui.SettingsItem
 	for _, f := range a.serverFacts() {
 		items = append(items, factItem(f))
@@ -241,7 +249,11 @@ func (a *App) serverSettings() ui.SettingsCategory {
 			a.closeSettings()
 			a.runCommand("sign-out")
 		}}})
-	return ui.SettingsCategory{ID: "server", Title: "Server", Icon: lucide.Server, Groups: []ui.SettingsGroup{{ID: "server", Items: items}}}
+	groups := []ui.SettingsGroup{{ID: "server", Items: items}}
+	if d := a.serverDefaults(cx); len(d) > 0 {
+		groups = append(groups, ui.SettingsGroup{ID: "defaults", Title: "The server's settings", Items: d})
+	}
+	return ui.SettingsCategory{ID: "server", Title: "Server", Icon: lucide.Server, Groups: groups}
 }
 
 // aboutSettings is Settings > About.
