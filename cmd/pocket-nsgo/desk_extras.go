@@ -2,9 +2,17 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/frostyard/frostui/workspaceui"
+	"github.com/nsgo-dev/nsgo/base"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/icons/lucide"
+	"github.com/nsgo-dev/nsgo/ui"
 
 	"github.com/frostyard/pocket/internal/pocket"
-	"github.com/nsgo-dev/nsgo/core"
 )
 
 func reviewOrder(level string) int {
@@ -65,6 +73,279 @@ func (a *App) loadCompletedPlans() {
 	})
 }
 
-// The views of this file that are not drawn on NSGo yet (the port's plan).
+// deskFold is a quiet line that opens to show content, built only while
+// open. Its open state is the transcript's folds' (a.tr.open), as the
+// MyGo client's disclosureRow kept it; opened says it opened.
+func (a *App) deskFold(cx *core.Scope, key string, icon func() *core.SVG, heading, aside string, opened func(), content func(*core.Scope) core.Node) core.Node {
+	colors := ui.ColorsOf(cx)
+	trigger := []core.Node{ui.Icon(icon, headIcon, colors.Muted), core.Text{Content: heading, MaxLines: 1, Style: ui.TypeBody, StyleFunc: ui.Colored(colors.Muted)}}
+	if aside != "" {
+		trigger = append(trigger, muted(cx, aside))
+	}
+	return core.View{TestID: "fold-" + key, Style: core.Style{Padding: core.Symmetric(workspaceui.SpaceXS, workspaceui.SpaceS), CornerRadius: ui.RadiusInset, BorderWidth: hairline},
+		StyleFunc: func() core.Style { return core.Style{BorderColor: colors.Border()} },
+		Children: []core.Node{ui.Collapsible{Variant: ui.CollapsibleArrowLeft, Text: heading, Trigger: trigger,
+			Open: follow(a, func() bool { return a.tr.open[key] }),
+			OnOpenChange: func(open bool) {
+				if a.tr.open == nil {
+					a.tr.open = map[string]bool{}
+				}
+				a.tr.open[key] = open
+				if open && opened != nil {
+					opened()
+				}
+				a.changed()
+			},
+			Content: core.Dynamic(content)}}}
+}
 
-func (a *App) deskExtras(cx *core.Scope, v *pocket.DeskView) core.Node { return nil }
+// deskExtrasView is which of the supplementary lists show, a plain value.
+type deskExtrasView struct {
+	PlansDone, OtherPRs int
+	Issues              bool
+	IssueCount          int
+}
+
+// completedPlansView is the completed plans as the list shows them.
+type completedPlansView struct {
+	Loading bool
+	Err     string
+	Plans   []completedPlan
+}
+
+// completedPlan is a completed plan's lines.
+type completedPlan struct {
+	ID, Head, Line string
+	Session        int
+}
+
+// deskExtras are the Desk's supplementary lists: the completed plans,
+// read when the list opens, the open PRs of other authors, and the
+// issue queue. v is the Desk as the page drew; the lists follow its
+// later reads.
+func (a *App) deskExtras(cx *core.Scope, v *pocket.DeskView) core.Node {
+	if v == nil {
+		return nil
+	}
+	return derive(a, cx, func() deskExtrasView {
+		var x deskExtrasView
+		d := a.desk.view
+		if d == nil {
+			return x
+		}
+		x.PlansDone = d.PlansDone
+		for _, n := range d.Others {
+			if n > 0 {
+				x.OtherPRs += n
+			}
+		}
+		if d.Issues != nil {
+			x.Issues, x.IssueCount = true, len(d.Issues.Items)
+		}
+		return x
+	}, func(cx *core.Scope, x deskExtrasView) core.Node {
+		out := []core.Node{a.deskFold(cx, "completed-plans", lucide.CircleCheck, "Completed plans", fmt.Sprint(x.PlansDone), a.readCompletedPlans, a.completedPlans)}
+		if x.OtherPRs > 0 {
+			out = append(out, a.deskFold(cx, "other-prs", lucide.GitPullRequest, "Other PRs", fmt.Sprint(x.OtherPRs), nil, a.otherPRs))
+		}
+		if x.Issues {
+			out = append(out, a.deskFold(cx, "queued-issues", lucide.List, "Queued issues", fmt.Sprint(x.IssueCount), nil, a.queuedIssues))
+		}
+		return core.View{TestID: "desk-extras", Style: core.Style{Gap: workspaceui.SpaceS}, Children: out}
+	})
+}
+
+// readCompletedPlans reads the completed plans the first time the list
+// opens.
+func (a *App) readCompletedPlans() {
+	if !a.desk.completedLoaded && !a.desk.completedLoading {
+		a.loadCompletedPlans()
+	}
+}
+
+// completedPlans is the completed plans' list.
+func (a *App) completedPlans(cx *core.Scope) core.Node {
+	// A list open as the page draws reads them too.
+	a.loadOnce(func() bool { return !a.desk.completedLoaded && !a.desk.completedLoading }, a.loadCompletedPlans)
+	return derive(a, cx, func() completedPlansView {
+		v := completedPlansView{Loading: a.desk.completedLoading, Err: a.desk.completedErr}
+		for _, p := range a.desk.completed {
+			line := fmt.Sprintf("%s · %s · %d rounds, %d failed", p.Outcome, a.agentName(p.Lead), p.Rounds, p.Failed)
+			if p.Tasks != nil {
+				line += fmt.Sprintf(" · %d/%d tasks", p.Tasks.Done, p.Tasks.Total)
+			}
+			v.Plans = append(v.Plans, completedPlan{ID: p.ID, Head: p.ID + " · " + p.Title, Line: line, Session: p.Session})
+		}
+		return v
+	}, func(cx *core.Scope, v completedPlansView) core.Node {
+		var out []core.Node
+		if v.Loading {
+			out = append(out, loading(), muted(cx, "Reading completed plans…"))
+		}
+		if v.Err != "" {
+			out = append(out, failed("Completed plans", v.Err, nil))
+		}
+		out = append(out, ui.Button{Text: "Refresh completed plans", Variant: ui.ButtonSecondary, Disabled: func() bool { return v.Loading }, OnPress: a.on(a.loadCompletedPlans)})
+		owner := a.planOwner()
+		for _, p := range v.Plans {
+			plan := p
+			var actions []core.Node
+			if owner {
+				actions = append(actions, button("Read completed plan", a.on(func() { a.openPlan(plan.ID) })))
+			}
+			if plan.Session != 0 {
+				actions = append(actions, button("Open planning session", a.on(func() { a.open(plan.Session) })))
+			}
+			item := []core.Node{strong(plan.Head), muted(cx, plan.Line)}
+			if len(actions) > 0 {
+				item = append(item, wrapRow(actions...))
+			}
+			out = append(out, core.View{Style: core.Style{Gap: workspaceui.SpaceXS}, Children: item})
+		}
+		return column(out...)
+	})
+}
+
+// otherPRsView is the open PRs of other authors, by repository.
+type otherPRsView struct {
+	Repos []otherRepo
+}
+
+// otherRepo is a repository's open PRs by other authors.
+type otherRepo struct {
+	Head string
+	PRs  []pocket.OtherPR
+	More int
+}
+
+// otherPRs is the open PRs by other authors, from the Desk's last read.
+func (a *App) otherPRs(cx *core.Scope) core.Node {
+	return derive(a, cx, func() otherPRsView {
+		var x otherPRsView
+		v := a.desk.view
+		if v == nil {
+			return x
+		}
+		var repos []string
+		for repo, n := range v.Others {
+			if n > 0 {
+				repos = append(repos, repo)
+			}
+		}
+		slices.Sort(repos)
+		for _, repo := range repos {
+			x.Repos = append(x.Repos, otherRepo{Head: fmt.Sprintf("%s (%d)", repo, v.Others[repo]), PRs: v.OtherPRs[repo],
+				More: v.Others[repo] - len(v.OtherPRs[repo])})
+		}
+		return x
+	}, func(cx *core.Scope, x otherPRsView) core.Node {
+		out := []core.Node{muted(cx, "Open PRs by other authors, from the Desk's last read.")}
+		for _, r := range x.Repos {
+			out = append(out, strong(r.Head))
+			for _, pr := range r.PRs {
+				out = append(out, a.extrasPRRow(cx, pr), muted(cx, "by "+pr.Author))
+			}
+			if r.More > 0 {
+				out = append(out, muted(cx, fmt.Sprintf("%d more; the full list comes with the next Desk sweep.", r.More)))
+			}
+		}
+		return column(out...)
+	})
+}
+
+// extrasPRRow is an open PR of another author; a press opens it.
+func (a *App) extrasPRRow(cx *core.Scope, pr pocket.OtherPR) core.Node {
+	url := pr.URL
+	return base.Button{Label: "Open " + pr.Ref, TestID: "other-pr-" + pr.Ref, Disabled: func() bool { return url == "" },
+		OnPress:   func(core.PressEvent) { a.openURL(url) },
+		Style:     core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceS, Padding: core.Symmetric(workspaceui.SpaceXS, workspaceui.SpaceS)},
+		StyleFunc: workspaceui.SoftRows(cx),
+		Children: []core.Node{
+			pill("open", workspaceui.Accent),
+			core.Text{Content: pr.Ref, MaxLines: 1, Style: ui.TypeCode},
+			motionLine(cx, pr.Title, ui.TypeCaption, true),
+		}}
+}
+
+// queuedIssueView is the issue queue as the list shows it.
+type queuedIssueView struct {
+	Off, OK bool
+	Err     string
+	Items   []queuedIssue
+}
+
+// queuedIssue is an issue of the queue.
+type queuedIssue struct {
+	Ref, Head, Who, Fixed, URL string
+	Urgent, Unverified         bool
+	Threads                    []threadTarget
+}
+
+// queuedIssues is the Desk's issue queue.
+func (a *App) queuedIssues(cx *core.Scope) core.Node {
+	return derive(a, cx, func() queuedIssueView {
+		var x queuedIssueView
+		v := a.desk.view
+		if v == nil || v.Issues == nil {
+			return x
+		}
+		q := v.Issues
+		x.Off, x.OK, x.Err = q.Off, q.OK, q.Error
+		for _, it := range q.Items {
+			owners := it.Owners
+			if len(owners) == 0 && it.Agent != "" {
+				owners = []string{it.Agent}
+			}
+			item := queuedIssue{Ref: it.Ref, Head: it.Ref + " · " + it.Title, URL: it.URL, Urgent: it.Urgent, Unverified: it.Unverified,
+				Who: strings.Join(owners, ", ") + " · " + strings.Join(it.Names, ", ") + " · " + it.By}
+			if len(it.FixedBy) > 0 {
+				item.Fixed = "Fixed by " + strings.Join(it.FixedBy, ", ")
+			}
+			for _, th := range it.Threads {
+				item.Threads = append(item.Threads, threadTarget{ID: th.ID, Label: th.ID + " · " + th.Word})
+			}
+			x.Items = append(x.Items, item)
+		}
+		return x
+	}, func(cx *core.Scope, x queuedIssueView) core.Node {
+		var out []core.Node
+		if x.Off {
+			out = append(out, muted(cx, "The issue queue read is off."))
+		} else if !x.OK {
+			out = append(out, failed("Issue queue", x.Err, a.on(a.loadDesk)))
+		}
+		for _, it := range x.Items {
+			item := []core.Node{strong(it.Head)}
+			var marks []core.Node
+			if it.Urgent {
+				marks = append(marks, pill("urgent", workspaceui.Warning))
+			}
+			if it.Unverified {
+				marks = append(marks, pill("unverified", workspaceui.Warning))
+			}
+			if len(marks) > 0 {
+				item = append(item, wrapRow(marks...))
+			}
+			item = append(item, muted(cx, it.Who))
+			if it.Fixed != "" {
+				item = append(item, muted(cx, it.Fixed))
+			}
+			var actions []core.Node
+			if url := it.URL; url != "" {
+				actions = append(actions, button("Open issue", func() { a.openURL(url) }))
+			}
+			for _, th := range it.Threads {
+				thread := th.ID
+				actions = append(actions, button(th.Label, a.on(func() { a.threadSel = thread })))
+			}
+			if len(actions) > 0 {
+				item = append(item, wrapRow(actions...))
+			}
+			out = append(out, core.View{TestID: "issue-" + it.Ref, Style: core.Style{Gap: workspaceui.SpaceXS}, Children: item})
+		}
+		if len(out) == 0 {
+			return muted(cx, "No issue waits in the queue.")
+		}
+		return column(out...)
+	})
+}
