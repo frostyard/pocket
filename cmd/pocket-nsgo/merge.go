@@ -2276,6 +2276,13 @@ func (a *App) mergeHeading(cx *core.Scope) core.Node {
 // mergeDialogView draws the dialog while it is open.
 func (a *App) mergeDialogView(cx *core.Scope) core.Node {
 	return core.Show{When: follow(a, func() bool { return a.gh.dialog != nil }), Then: func(cx *core.Scope) core.Node {
+		// Esc, as a click outside, closes it only before it starts, or
+		// once it ended: the newest binding of the key wins over the
+		// window's.
+		cx.OnKey("escape", func() {
+			a.closeMergeDialog()
+			a.changed()
+		})
 		return ui.Dialog{TestID: "merge-dialog", Open: func() bool { return true }, StyleFunc: workspaceui.DialogPanel(cx),
 			Style: core.Style{Width: core.Pt(mergeDialogWidth)},
 			TitleFunc: a.textOf(func() string {

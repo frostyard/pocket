@@ -71,6 +71,8 @@ func (a *App) settingsDialog(cx *core.Scope) core.Node {
 	if a.prefs.page == nil {
 		a.syncPrefs()
 	}
+	// Esc closes it: the newest binding of the key wins over the window's.
+	cx.OnKey("escape", a.closeSettings)
 	env := cx.Env()
 	width := func() core.Points { return min(settingsWidth, env.Window().Width*.88) }
 	return ui.Dialog{TestID: "settings", Label: "Settings", Bare: true, Open: func() bool { return true }, StyleFunc: workspaceui.DialogPanel(cx),

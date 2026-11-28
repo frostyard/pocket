@@ -70,7 +70,7 @@ func teamLoopApp(t *testing.T) (*App, *uiLoop) {
 	return a, remember(t, app, a)
 }
 
-// startBare starts a window as rootWith does, but never starts the link
+// startBare starts a window as rootWith does, with its keys, but never starts the link
 // (the MyGo tests made the App and drove it by hand), with content in the
 // shell's place. setup runs before the window draws. Toasts go to
 // pendingToasts, as the MyGo client kept them for its frame, unless a test
@@ -91,6 +91,8 @@ func startBare(t *testing.T, opts Options, setup func(a *App), content func(a *A
 		if setup != nil {
 			setup(a)
 		}
+		// The window's keys, which a dialog's own keys must win over.
+		a.bindKeys(cx)
 		return workspaceui.Frame(core.View{Style: ui.FillRest, Children: []core.Node{
 			content(a, cx),
 			core.Dynamic(func(*core.Scope) core.Node {
