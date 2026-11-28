@@ -67,7 +67,10 @@ second and third groups are built.
 
 **For the owner, first:**
 
-- Sign out revokes the token on the server (`POST /api/logout`).
+- Extension commands run as the server runs them, by their id
+  (`POST /api/c/:id/extension-commands`): the MyGo client completes
+  `/team-shift` and the rest in the composer but sends them to Pi as a
+  message. The client's route exists (`internal/pocket/owner.go`).
 - Project trust (`GET`/`POST /api/c/:id/trust`): Pi's own skills wait on it.
 - A session's instructions for Pi (`POST /api/c/:id/instructions`) and its goal
   (`POST /api/c/:id/goal`).
@@ -79,8 +82,6 @@ second and third groups are built.
 - Spend and budgets (`GET`/`POST /api/spend`); the server's defaults
   (`POST /api/settings`: approval rule, default model, PiP compaction, subagent
   models, limit wait).
-- Extension commands (`POST /api/c/:id/extension-commands`, the hello's
-  `extensionCommands`).
 - The Desk: `POST /api/x/desk/resolve/:conversation` for seeded and found
   threads with no session, and the fields Pocket drops — a plan's changes since
   approval, verification rounds and budget, revising, approval, an ask's
@@ -105,6 +106,12 @@ second and third groups are built.
   terminal `pi` session (`pi-sessions`); Sign in another device
   (`sign-in-link`); Restart the server; the subagents board; a session's
   lessons (`memory` add, edit, remove); delete and share an artifact.
+
+`POST /api/logout` is not among them: it clears the web app's cookie and
+revokes no bearer token, and Pocket deletes the artifact view's cookie itself.
+
+The client's routes of the first group exist in `internal/pocket/owner.go`,
+with protocol tests; their views are not built yet.
 
 **Left out unless the owner asks:** the collaboration of several people (chat,
 reactions, pins, shared notes, turns, typing, presence), people and invites,
