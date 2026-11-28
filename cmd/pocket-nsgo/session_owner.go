@@ -511,11 +511,11 @@ func budgetText(b *float64) string {
 	return fmt.Sprintf("$%.2f", *b)
 }
 
-// parseBudget reads an amount in dollars the server takes: more than 0,
-// at most a million, in cents.
+// parseBudget reads an amount in dollars the server takes ("5", "$12.50",
+// "1,000"): more than 0, at most a million, in cents.
 func parseBudget(text string) (float64, bool) {
 	text = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(text), "$"))
-	v, err := strconv.ParseFloat(text, 64)
+	v, err := strconv.ParseFloat(strings.ReplaceAll(text, ",", ""), 64)
 	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 || v > maxBudget {
 		return 0, false
 	}

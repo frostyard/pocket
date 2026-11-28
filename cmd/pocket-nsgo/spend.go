@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 
@@ -38,9 +37,6 @@ type spending struct {
 	saving  bool
 	editErr string
 }
-
-// maxBudget is the largest limit the server takes, in dollars.
-const maxBudget = 1_000_000
 
 // spendMeterWidth is the width of a row's meter, spendAmountWidth that of
 // its spend, spendLimitWidth that of its limit and spendChangeWidth that
@@ -93,17 +89,6 @@ func (a *App) loadSpend() {
 	})
 }
 
-// parseBudget reads a limit in dollars ("5", "$12.50"): more than 0 and
-// at most the server's largest.
-func parseBudget(text string) (float64, bool) {
-	text = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(text), "$"))
-	v, err := strconv.ParseFloat(strings.ReplaceAll(text, ",", ""), 64)
-	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 || v > maxBudget {
-		return 0, false
-	}
-	return v, true
-}
-
 // money writes dollars as the web app does: "$2.50".
 func money(v float64) string { return fmt.Sprintf("$%.2f", v) }
 
@@ -129,9 +114,9 @@ func (a *App) cancelBudget() {
 	}
 }
 
-// saveBudget sets row key's limit to budget, nil for none, and reads the
+// saveSpendLimit sets row key's limit to budget, nil for none, and reads the
 // spend again.
-func (a *App) saveBudget(key string, budget *float64) {
+func (a *App) saveSpendLimit(key string, budget *float64) {
 	s := &a.prefs.spend
 	client := a.link.client
 	if client == nil || s.saving {
@@ -180,7 +165,7 @@ func (a *App) saveBudget(key string, budget *float64) {
 // submitBudget sets row key's limit to the field's amount, when it is one.
 func (a *App) submitBudget(key string) {
 	if v, ok := parseBudget(a.prefs.spend.draft.GetUntracked()); ok {
-		a.saveBudget(key, &v)
+		a.saveSpendLimit(key, &v)
 	}
 }
 
@@ -391,7 +376,7 @@ func (a *App) spendRowView(cx *core.Scope, r spendRow, look spendLook) core.Node
 			Disabled: func() bool { return look.Saving || !valid() }, OnPress: a.on(func() { a.submitBudget(key) })})
 	if r.HasBudget {
 		line = append(line, ui.Button{Text: "No limit", Label: "Remove the limit", Variant: ui.ButtonSecondary, Size: ui.SizeSmall,
-			Disabled: func() bool { return look.Saving }, OnPress: a.on(func() { a.saveBudget(key, nil) })})
+			Disabled: func() bool { return look.Saving }, OnPress: a.on(func() { a.saveSpendLimit(key, nil) })})
 	}
 	line = append(line, ui.IconButton{Icon: lucide.X, Label: "Cancel", Disabled: func() bool { return look.Saving }, OnPress: a.on(a.cancelBudget)})
 	colors := ui.ColorsOf(cx)
