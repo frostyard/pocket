@@ -595,6 +595,7 @@ func (a *App) conversationPane(cx *core.Scope) core.Node {
 		a.queueDock(cx),
 		a.subagentsPin(cx),
 		a.parentPin(cx),
+		a.trustBanner(cx),
 		a.composerView(cx),
 	}}
 }

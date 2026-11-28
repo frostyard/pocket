@@ -135,6 +135,7 @@ func (a *App) inspectorPane(cx *core.Scope) core.Node {
 				a.personaRow(cx),
 				a.sessionFactsSection(cx),
 				a.shiftGoalSection(cx),
+				a.goalSection(cx),
 				a.usageSection(cx),
 				core.Show{When: follow(a, a.canSteer), Then: func(*core.Scope) core.Node {
 					return ui.Button{Text: "Changes and files", Icon: lucide.FileDiff, Variant: ui.ButtonSecondary, OnPress: a.on(a.openSessionFiles)}
@@ -259,8 +260,9 @@ func (a *App) sessionFactsSection(cx *core.Scope) core.Node {
 	})
 }
 
-// usageSection is what the session costs: spend, speed and cache, and the
-// context and budget it has used.
+// usageSection is what the session costs: spend beside its budget, which
+// the owner edits, speed and cache, and the context and budget it has
+// used.
 func (a *App) usageSection(cx *core.Scope) core.Node {
 	type gauge struct {
 		Detail string
@@ -270,10 +272,12 @@ func (a *App) usageSection(cx *core.Scope) core.Node {
 	type usage struct {
 		Stats           [][2]string
 		Context, Budget *gauge
+		Owner, Limited  bool
 	}
 	return derive(a, cx, func() usage {
 		v := a.view
-		u := usage{Stats: [][2]string{{"Spent", fmt.Sprintf("$%.2f", v.Conversation.Spend.Spent)}}}
+		u := usage{Stats: [][2]string{{"Spent", fmt.Sprintf("$%.2f", v.Conversation.Spend.Spent)}, {"Budget", budgetText(v.Conversation.Spend.Budget)}},
+			Owner: a.isOwner(), Limited: v.Conversation.Spend.Budget != nil && *v.Conversation.Spend.Budget > 0}
 		if v.Stats.TokensPerSec > 0 {
 			u.Stats = append(u.Stats, [2]string{"Speed", fmt.Sprintf("%.0f tok/s", v.Stats.TokensPerSec)})
 		}
@@ -311,6 +315,13 @@ func (a *App) usageSection(cx *core.Scope) core.Node {
 		}
 		if g := u.Budget; g != nil {
 			children = append(children, meter("Budget", g.Detail, g.Share, g.Tone))
+		}
+		if u.Owner {
+			text := "Set a budget…"
+			if u.Limited {
+				text = "Edit budget…"
+			}
+			children = append(children, row(ui.Button{Text: text, Icon: lucide.Wallet, Variant: ui.ButtonSecondary, Size: ui.SizeSmall, OnPress: a.on(a.openBudget)}))
 		}
 		return workspaceui.InspectorGroup("Usage", children...)
 	})

@@ -9,6 +9,7 @@ import (
 
 	"github.com/frostyard/frostui/workspaceui"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
 
 	"github.com/frostyard/pocket/internal/pocket"
@@ -151,7 +152,8 @@ func (a *App) findMatches() []int {
 }
 
 // sessionToolsMenu is the session's menu in its head: Find, Fork, Export
-// and New context, then what the session's commands do.
+// and New context, then what the session's commands do, its instructions
+// for Pi and its goal.
 func (a *App) sessionToolsMenu(cx *core.Scope) core.Node {
 	byID := map[string]command{}
 	for _, c := range a.commands() {
@@ -175,6 +177,11 @@ func (a *App) sessionToolsMenu(cx *core.Scope) core.Node {
 		item("find-session"), item("fork-session"), item("export-session"), item("new-context"),
 		ui.MenuSeparator{},
 		item("compact"), item("plan"),
+		ui.MenuSeparator{},
+		ui.MenuItem{Text: "Instructions for Pi…", Icon: lucide.ScrollText, TestID: "menu-instructions",
+			Disabled: follow(a, func() bool { return a.current == 0 || !a.canSteer() }), OnSelect: a.on(a.openInstructions)},
+		ui.MenuItem{Text: "Keep working until…", Icon: lucide.Goal, TestID: "menu-goal",
+			Disabled: follow(a, func() bool { return a.current == 0 || !a.canSteer() || !a.goalsAvailable() }), OnSelect: a.on(a.openGoal)},
 		ui.MenuSeparator{},
 		item("pin"), item("rename"),
 		ui.MenuSeparator{},

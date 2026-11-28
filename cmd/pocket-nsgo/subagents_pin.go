@@ -320,6 +320,10 @@ type pinRowShown struct {
 	tip                                  string
 	step                                 stepState
 	reporting, busy, stop                bool
+	// dismiss offers Dismiss for a failure nobody dealt with, at its
+	// time; dismissing says it is being dismissed.
+	dismiss, dismissing bool
+	at                  pocket.Millis
 }
 
 // subagentsPin draws this session's subagents above the field, as the web
@@ -395,6 +399,9 @@ func (a *App) pinShown() pinShown {
 		}
 		if subagentState(sa) == "failed" && sa.Error != "" {
 			r.err = firstLine(sa.Error)
+		}
+		if subagentState(sa) == "failed" && !sa.Dealt && steer {
+			r.dismiss, r.at, r.dismissing = true, sa.AnsweredAt, a.dismissAsked(sa.ConversationID, sa.AnsweredAt)
 		}
 		if sa.Asked != "" {
 			r.asked = truncate(firstLine(sa.Asked), 120)
@@ -472,7 +479,8 @@ func subagentMark(cx *core.Scope, state stepState, name, tip string) core.Node {
 }
 
 // subagentPinRow draws one subagent of the unfolded bar: where it is, what
-// it was asked, what it does, and the way to open it or stop it.
+// it was asked, what it does, and the way to open it, stop it, or dismiss
+// its failure.
 func (a *App) subagentPinRow(cx *core.Scope, r pinRowShown) core.Node {
 	colors := ui.ColorsOf(cx)
 	head := []core.Node{subagentMark(cx, r.step, r.name, r.tip), core.Text{Content: r.name, MaxLines: 1, Style: ui.TypeLabel}}
@@ -504,6 +512,12 @@ func (a *App) subagentPinRow(cx *core.Scope, r pinRowShown) core.Node {
 				return cl.Abort(ctx, id)
 			}, nil)
 		})})
+	}
+	if r.dismiss {
+		at, dismissing := r.at, r.dismissing
+		out = append(out, ui.Tooltip{Text: "It stays here as failed, and no longer needs you", Trigger: ui.Button{Text: "Dismiss", Label: "Dismiss " + name,
+			Variant: ui.ButtonSecondary, Size: ui.SizeSmall, Disabled: func() bool { return dismissing },
+			OnPress: a.on(func() { a.dismissSubagent(id, name, at) })}})
 	}
 	return row(out...)
 }

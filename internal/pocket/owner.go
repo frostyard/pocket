@@ -40,8 +40,28 @@ type ProjectTrust struct {
 	// DefaultProjectTrust is Pi's setting for a folder with no decision.
 	DefaultProjectTrust string `json:"defaultProjectTrust"`
 	Trusted             bool   `json:"trusted"`
-	// Folders are the project's .agents/skills/ folders.
-	Folders []string `json:"folders"`
+	// Folders are the project's .agents/skills/ folders, and Skills the
+	// skills in them, which load only while Pi trusts it.
+	Folders []string     `json:"folders"`
+	Skills  []TrustSkill `json:"skills"`
+	// OwnSkills are the skills in its .pi/skills/, which load unless Pi
+	// was told not to trust it.
+	OwnSkills []TrustSkill `json:"ownSkills"`
+	// Settings says the project has a .pi/settings.json, whose model
+	// defaults need trust.
+	Settings bool `json:"settings"`
+	// Ask says the owner is to be asked: the project has skills or
+	// settings that need trust, and nothing decides for it.
+	Ask bool `json:"ask"`
+	// Unreadable says Pi's trust store cannot be read: nothing is
+	// trusted, and no answer can be saved.
+	Unreadable bool `json:"unreadable,omitempty"`
+}
+
+// TrustSkill is a skill of a project.
+type TrustSkill struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
 }
 
 // The answers to project trust.

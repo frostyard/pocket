@@ -343,6 +343,29 @@ type Agent struct {
 	Reasoning     bool     `json:"reasoning"`
 	Images        bool     `json:"images"`
 	Levels        []string `json:"levels"`
+	// Instructions are the session's instructions for Pi; empty for none.
+	Instructions string `json:"instructions,omitempty"`
+}
+
+// Goal is what Pi keeps working toward in a session: a check command
+// that has to pass. Status is working, met or gave-up; Tries counts the
+// checks made, at most Max.
+type Goal struct {
+	Command string     `json:"command"`
+	By      string     `json:"by"`
+	Status  string     `json:"status"`
+	Tries   int        `json:"tries"`
+	Max     int        `json:"max"`
+	Last    *GoalCheck `json:"last,omitempty"`
+}
+
+// GoalCheck is a goal's last check: whether it passed, its exit code,
+// when, and the end of its output.
+type GoalCheck struct {
+	Passed bool   `json:"passed"`
+	Code   int    `json:"code"`
+	At     Millis `json:"at"`
+	Tail   string `json:"tail"`
 }
 
 // Stats are a session's numbers.
