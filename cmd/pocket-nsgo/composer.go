@@ -960,7 +960,7 @@ func (a *App) approvalCard(cx *core.Scope, c approvalShown) core.Node {
 	head = append(head, core.View{Style: ui.FillRest}, muted(cx, c.when))
 	children := []core.Node{row(head...)}
 	if ap.Subject != "" {
-		children = append(children, subjectBox(cx, ap.Subject))
+		children = append(children, approvalSubjectBox(cx, ap.Subject))
 	}
 	if ap.Reason != "" {
 		children = append(children, core.Text{Content: ap.Reason, Style: ui.TypeCaption, StyleFunc: ui.Colored(ui.ColorsOf(cx).Muted)})
@@ -982,9 +982,9 @@ func (a *App) approvalCard(cx *core.Scope, c approvalShown) core.Node {
 // subjectBoxHeight is the tallest a call's subject draws before it scrolls.
 const subjectBoxHeight core.Points = 160
 
-// subjectBox is a call's subject: code on the code ground, scrolling past
+// approvalSubjectBox is a call's subject: code on the code ground, scrolling past
 // a height of its own.
-func subjectBox(cx *core.Scope, text string) core.Node {
+func approvalSubjectBox(cx *core.Scope, text string) core.Node {
 	colors := ui.ColorsOf(cx)
 	return core.View{Style: core.Style{CornerRadius: ui.RadiusInset, MinWidth: core.Pt(0), Overflow: core.Hidden},
 		StyleFunc: func() core.Style { return core.Style{Background: colors.Code()} },

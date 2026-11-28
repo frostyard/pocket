@@ -277,6 +277,9 @@ func TestPiOnlyFileUsesRepositoryRoot(t *testing.T) {
 		}
 		a.files.changes = &changes
 		a.link.client.HTTP = &http.Client{Transport: inspectorRoutes(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Query().Get("path") == "" {
+				return withStatus(r, 404, `{}`), nil // the session's other reads
+			}
 			received <- r.URL.Query().Get("path")
 			return reply(r, `{"kind":"text","text":"package example"}`), nil
 		})}
@@ -308,6 +311,9 @@ func TestRevertQueuesRefreshBehindPendingRead(t *testing.T) {
 		a.link.client.HTTP = &http.Client{Transport: inspectorRoutes(func(r *http.Request) (*http.Response, error) {
 			if r.Method == "POST" {
 				return reply(r, `{}`), nil
+			}
+			if !strings.HasSuffix(r.URL.Path, "/changes") {
+				return withStatus(r, 404, `{}`), nil // the session's other reads
 			}
 			mu.Lock()
 			reads++
@@ -371,6 +377,9 @@ func TestFileReadAfterSignOutCannotRestoreSheet(t *testing.T) {
 		a.current = 7
 		a.files = &sessionFiles{session: 7, open: true}
 		a.link.client.HTTP = &http.Client{Transport: inspectorRoutes(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Query().Get("path") == "" {
+				return withStatus(r, 404, `{}`), nil // the session's other reads
+			}
 			close(entered)
 			<-release
 			return reply(r, `{"kind":"text","text":"old session"}`), nil

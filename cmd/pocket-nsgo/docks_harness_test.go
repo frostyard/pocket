@@ -99,15 +99,6 @@ func dockToasts(a *App) []string {
 	return out
 }
 
-// countPosts counts the functions handed to the UI thread that have run,
-// as the MyGo tests' loop.Ran did.
-func countPosts(a *App) func() int {
-	n := 0
-	post := a.post
-	a.post = func(fn func()) { post(func() { fn(); n++ }) }
-	return func() int { return n }
-}
-
 // textCount counts the texts of the window that hold want.
 func textCount(app *nsgotest.App, want string) int {
 	return len(app.Query("text:" + want))

@@ -101,6 +101,9 @@ func TestScheduleEditKeepsVersionRepeatAndDraftOnConflict(t *testing.T) {
 	app, a := startWindow(t, testOptions(t), func(a *App) {
 		teamFixture(a)
 		a.link.client.HTTP = &http.Client{Transport: inspectorRoutes(func(r *http.Request) (*http.Response, error) {
+			if r.Method == http.MethodGet {
+				return withStatus(r, 404, `{}`), nil // the session's other reads
+			}
 			var body map[string]any
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Error(err)
