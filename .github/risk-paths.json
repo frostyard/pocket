@@ -201,6 +201,41 @@
       "glob": "internal/app/merge_journal.go",
       "level": "L2",
       "why": "destructive operations: approves and merges PRs as the owner"
+    },
+    {
+      "glob": "cmd/pocket-nsgo/go.mod",
+      "level": "L2",
+      "why": "supply chain: the NSGo client's requirements and the nsgo build tool"
+    },
+    {
+      "glob": "cmd/pocket-nsgo/go.sum",
+      "level": "L2",
+      "why": "supply chain: the checksums of the NSGo client's requirements"
+    },
+    {
+      "glob": "cmd/pocket-nsgo/nsgo.yaml",
+      "level": "L1",
+      "why": "publication: the NSGo client's identifier, version and package targets"
+    },
+    {
+      "glob": "cmd/pocket-nsgo/main.go",
+      "level": "L2",
+      "why": "secrets and credentials: the keyring service the NSGo client keeps the token under"
+    },
+    {
+      "glob": "cmd/pocket-nsgo/github_auth.go",
+      "level": "L2",
+      "why": "auth: the NSGo client's GitHub App sign-in over the keyring"
+    },
+    {
+      "glob": "cmd/pocket-nsgo/webview_nsgo.go",
+      "level": "L2",
+      "why": "auth: the sign-in cookie the artifact web view carries"
+    },
+    {
+      "glob": "scripts/build-nsgo-native.sh",
+      "level": "L2",
+      "why": "publication: the NSGo client's build and its stamped identity"
     }
   ]
 }

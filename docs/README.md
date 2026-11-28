@@ -24,6 +24,7 @@ Docs are split by the question they answer:
 - [0009 — Read check runs only with a token that can](adr/0009-read-check-runs-only-with-a-token-that-can.md)
 - [0010 — Act as the owner through a GitHub App user token](adr/0010-act-as-the-owner-through-a-github-app-user-token.md)
 - [0011 — Act where the owner can bypass, only on rules Pocket proves](adr/0011-act-where-the-owner-can-bypass-only-on-rules-pocket-proves.md)
+- [0012 — Port the window to NSGo on the shared kit](adr/0012-port-the-window-to-nsgo-on-the-shared-kit.md)
 
 ### Org-wide decisions
 
@@ -45,6 +46,7 @@ Docs are split by the question they answer:
 ### Plans
 
 - [Roadmap](plans/roadmap.md)
+- [The NSGo client](plans/nsgo-port.md) — the port to NSGo, what the server offers that Pocket lacks, one client
 
 ## Conventions
 

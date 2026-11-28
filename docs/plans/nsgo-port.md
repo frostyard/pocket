@@ -1,0 +1,142 @@
+# Plan: The NSGo client
+
+This plan takes Pocket's window from MyGo and frostui to NSGo on frostui's
+`workspaceui` kit ([ADR-0012](../adr/0012-port-the-window-to-nsgo-on-the-shared-kit.md)),
+as frostyard/frostmail moved its client, then adds what Pi Pocket v0.30 and
+pi-pocket-team offer that Pocket does not yet do, and ends with one client. It
+follows the [roadmap](roadmap.md)'s Phase 5. The design it builds is
+[design/pocket.md](../design/pocket.md).
+
+## Phase 1 — The foundation (done)
+
+- `cmd/pocket-nsgo`, a module of its own on NSGo v0.4.0 and `workspaceui`
+  v0.5.1; `internal/app`'s state logic copied in with its views removed.
+- The window: the kit's `Shell` with the places, the team and the sessions in
+  the navigation (state marks, counts, nesting, context menus, rename), the
+  connection at its foot, the toolbar and the command palette with every
+  command and key of the MyGo client (Arrakis's left out), Activity, the
+  confirmations, toasts, the sign-in screen, the zoom; the settings file and the
+  keyring service shared with the MyGo client.
+- `make verify`, `make cross` and `make race` cover the module;
+  `make nsgo-test`, `make nsgo-build`, `make nsgo-run`, `make nsgo-app`,
+  `make nsgo-live` and `make nsgo-pictures` exist.
+- **Done when:** the window starts headless on `nsgotest` with the made-up team
+  and draws the navigation (`cmd/pocket-nsgo/shell_test.go`). Done 2026-11-28.
+
+## Phase 2 — Parity: every view of the MyGo client on NSGo (L)
+
+Each area's views are drawn again in its file, with the MyGo client's tests
+ported (logic tests as they are, view tests on `nsgotest`).
+
+- **Inbox:** the cards (calls to allow, questions, Desk decisions by thread,
+  PRs to merge, a full desk, failed runs, found work, quiet threads, due
+  watches, lessons and Pi Pocket memory), J/K and 1–6, the right panel's
+  context, Desk ids and artifact and Desk file links, the Desk file dialog.
+- **A session:** the transcript (folded calls, thoughts, diffs, streaming
+  Markdown, turn notes, earlier messages), the find bar, the session menu
+  (fork, export, new context, compact, plan mode), New Session, the composer
+  (keys, completion, `@agent` tasks, drafts), attachments (picker, drop,
+  paste), the approvals and queue docks, the subagents bar and the way back to
+  the parent, the background pill and task reader.
+- **The session's right panel and agent pages:** model and thinking, identity,
+  shift goal, running, schedules, browser watch, Changes and files with diffs,
+  previews, downloads and revert; agent pages and task cards.
+- **In motion, Shift board, Numbers:** groups and peeks, Running now, folds,
+  thread actions and watches, board rows and their forms, the dashboard with
+  its filters, chart, records, Subscriptions and Cost by agent.
+- **Plans:** the plan page with its marks, forms and scope changes; New plan.
+- **Team, Wiki, Artifacts:** lessons to review and the roster, avatars with
+  their hover cards, the wiki with anchors, artifacts with versions, SVG drawn
+  natively, and the web view signed in to `/a/` pages alone.
+- **Terminal:** tabs of up to 4 shells, history rendered before attaching
+  ([ADR-0007](../adr/0007-render-terminal-history-before-attaching.md)), the
+  shells' Ctrl keys, no clipboard for a shell, links that open.
+- **Approve + merge and Settings:** the merge cards, dialog, results and
+  receipts, GitHub's sign-in, preflight and journal; Settings (notifications,
+  do not disturb, appearance, zoom, the server's facts, GitHub).
+- **Done when:** no view of `cmd/pocket-nsgo` says it is not ported, every test
+  of `internal/app` but Arrakis's has its NSGo counterpart, `golangci-lint`
+  finds nothing unused, and `make verify` passes.
+
+## Phase 3 — What Pi Pocket and pi-pocket-team offer that Pocket does not (L)
+
+From a read of Pi Pocket v0.30.1 (`src/server/http/`, the web app) and
+pi-pocket-team at `d608a21`, on 2026-11-28. Each item is checked against the
+server's source again when it is built. The owner's word decides which of the
+second and third groups are built.
+
+**For the owner, first:**
+
+- Sign out revokes the token on the server (`POST /api/logout`).
+- Project trust (`GET`/`POST /api/c/:id/trust`): Pi's own skills wait on it.
+- A session's instructions for Pi (`POST /api/c/:id/instructions`) and its goal
+  (`POST /api/c/:id/goal`).
+- Edit a message and send it again in a fork (`POST /api/c/:id/resend`), fork
+  from a chosen entry (`fork` with `entryId`), a partial entry in full
+  (`GET entry/:id`), the transcript's images (`GET image/:entry/:i`), Try now on
+  a provider limit (`POST limit/retry`), dismiss a failed subagent
+  (`POST dismiss`).
+- Spend and budgets (`GET`/`POST /api/spend`); the server's defaults
+  (`POST /api/settings`: approval rule, default model, PiP compaction, subagent
+  models, limit wait).
+- Extension commands (`POST /api/c/:id/extension-commands`, the hello's
+  `extensionCommands`).
+- The Desk: `POST /api/x/desk/resolve/:conversation` for seeded and found
+  threads with no session, and the fields Pocket drops — a plan's changes since
+  approval, verification rounds and budget, revising, approval, an ask's
+  history, task attempts; a thread's queued wake-ups, issues and `github`;
+  GitHub's read health; ignored and incomplete issues; a board row's `held`,
+  attempts and times; the dashboard's coverage sources, progress and
+  populations; a supervisor's `archived`; the shift goal's fields; `expected`
+  on lesson edits; the `team_memory` call's label.
+
+**Then:**
+
+- PiP, the owner's assistant (`POST /api/pip`, the `pipview` event).
+- Extensions' own UI (the hello's `ui`: rail, pages, sheets, panels, status
+  items, composer buttons) and `extension-settings` (the model router's mode,
+  github-hooks' peers).
+- The folder picker with favourites and the worktree choice for New Session
+  (`/api/fs`, `/api/folder-favorites`); a session's branch and worktree
+  (`branches`, `branch`, `worktree`); watch a PR from a session (`watch`).
+- `!command` from the composer (`shell`) and moving a queued message (`move`).
+- Model providers and their sign-in, custom providers, Refresh models; the
+  extensions list and gallery; webhooks and repository watches; continue a
+  terminal `pi` session (`pi-sessions`); Sign in another device
+  (`sign-in-link`); Restart the server; the subagents board; a session's
+  lessons (`memory` add, edit, remove); delete and share an artifact.
+
+**Left out unless the owner asks:** the collaboration of several people (chat,
+reactions, pins, shared notes, turns, typing, presence), people and invites,
+and driving Pi's browser (Pocket watches it read-only by design).
+
+- **Done when:** the first group is built and checked against a real server,
+  and the owner has said which of the second group to build.
+
+## Phase 4 — The NSGo client is the default (S)
+
+- `make run`, `make app`, `make install` and the README build and start the
+  NSGo client; the MyGo client stays reachable for one release.
+- Its pictures (`cmd/pocket-nsgo/comparison/linux`) are the README's.
+- **Done when:** the owner uses the NSGo client for a full working day.
+
+## Phase 5 — MyGo is removed (M)
+
+- On the owner's word: a new ADR supersedes ADR-0004's choice of MyGo and
+  frostui; `internal/app`, `cmd/pocket`, `mygo.json` and what names them go,
+  with Arrakis.
+- **Done when:** the root `go.mod` names neither MyGo nor frostui's root
+  module.
+
+## Open questions
+
+- **Which of Phase 3's second group to build, and in what order:** the owner
+  decides, by the end of Phase 2.
+- **macOS:** the NSGo client builds for darwin with `CGO_ENABLED=0`; a Mac
+  checks it runs before Phase 4.
+
+## References
+
+- Implements: [design/pocket.md](../design/pocket.md),
+  [ADR-0012](../adr/0012-port-the-window-to-nsgo-on-the-shared-kit.md)
+- frostmail: `docs/plans/0017-nsgo-as-the-only-client.md`

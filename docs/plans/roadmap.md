@@ -84,6 +84,12 @@ server that surpasses its web app at a desk. Phases 1 to 4 shipped on
 - **Done when:** the owner uses Pocket for a full working day without opening
   the web app.
 
+## Phase 6 — The NSGo client
+
+- The window on NSGo and frostui's `workspaceui` kit, then what the server
+  offers that Pocket lacks, then one client: [the NSGo client](nsgo-port.md).
+- **Done when:** that plan's phases are done.
+
 ## Later / ideas
 
 - A first release: `.svu.yml`, `make bump`, a signed and notarized Mac build,
@@ -97,3 +103,4 @@ server that surpasses its web app at a desk. Phases 1 to 4 shipped on
 ## References
 
 - Implements: [design: Pocket](../design/pocket.md)
+- Continued in: [the NSGo client](nsgo-port.md)

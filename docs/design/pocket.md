@@ -7,9 +7,10 @@ Living document. Rationale: [ADR-0004](../adr/0004-build-a-native-client-of-pi-p
 [ADR-0008](../adr/0008-approve-and-merge-as-the-owner-from-the-desktop.md),
 [ADR-0009](../adr/0009-read-check-runs-only-with-a-token-that-can.md),
 [ADR-0010](../adr/0010-act-as-the-owner-through-a-github-app-user-token.md),
-[ADR-0011](../adr/0011-act-where-the-owner-can-bypass-only-on-rules-pocket-proves.md).
+[ADR-0011](../adr/0011-act-where-the-owner-can-bypass-only-on-rules-pocket-proves.md),
+[ADR-0012](../adr/0012-port-the-window-to-nsgo-on-the-shared-kit.md).
 Contracts: none of its own; Pocket speaks Pi Pocket's protocol (below).
-Built in: [roadmap](../plans/roadmap.md).
+Built in: [roadmap](../plans/roadmap.md), [the NSGo client](../plans/nsgo-port.md).
 
 ## Overview
 
@@ -41,7 +42,26 @@ internal/pocket ── HTTP client, event stream, view merging (goroutines) ─�
 internal/app ── state (UI thread) + views (frostui / MyGo)  ◄── post(fn) ─┘
 internal/config ── settings file; the token and the GitHub sign-in in the keyring
 internal/icons ── the icons Pocket draws itself
+cmd/pocket-nsgo ── the NSGo client (a module of its own): internal/app's state
+                   logic carried over, its views drawn on NSGo and workspaceui
 ```
+
+### The NSGo client
+
+Pocket is being ported to NSGo on frostui's `workspaceui` kit
+([ADR-0012](../adr/0012-port-the-window-to-nsgo-on-the-shared-kit.md),
+[plan](../plans/nsgo-port.md)). `cmd/pocket-nsgo` is a module of its own whose
+files hold the state logic of `internal/app`'s files of the same name, with
+their views drawn again on NSGo; Arrakis is not ported. `App` stays plain state
+on NSGo's engine goroutine: every change bumps one revision signal, and a view
+derives a plain value from the state and builds again only when that value
+changes (`cmd/pocket-nsgo/react.go`). The window is the kit's `Shell`: the
+navigation (places, team, pinned and recent sessions), the content, the right
+panel (Details) and a second panel (Activity); the command palette lists the
+same commands and keys as the MyGo client. It shares the MyGo client's settings
+file and keyring service, so one sign-in serves both. Until the NSGo client
+does all the MyGo client does, both are built and tested (`make verify`,
+`make nsgo-test`); `make nsgo-run` starts it.
 
 ## Design
 
@@ -755,6 +775,6 @@ Desk list, so older closures and their reports remain readable in the inspector.
 
 ## References
 
-- Rationale: [ADR-0004](../adr/0004-build-a-native-client-of-pi-pockets-own-api.md), [ADR-0005](../adr/0005-organize-the-window-around-what-needs-the-owner.md), [ADR-0006](../adr/0006-filter-notifications-in-the-client.md), [ADR-0007](../adr/0007-render-terminal-history-before-attaching.md), [ADR-0008](../adr/0008-approve-and-merge-as-the-owner-from-the-desktop.md), [ADR-0009](../adr/0009-read-check-runs-only-with-a-token-that-can.md), [ADR-0010](../adr/0010-act-as-the-owner-through-a-github-app-user-token.md), [ADR-0011](../adr/0011-act-where-the-owner-can-bypass-only-on-rules-pocket-proves.md)
+- Rationale: [ADR-0004](../adr/0004-build-a-native-client-of-pi-pockets-own-api.md), [ADR-0005](../adr/0005-organize-the-window-around-what-needs-the-owner.md), [ADR-0006](../adr/0006-filter-notifications-in-the-client.md), [ADR-0007](../adr/0007-render-terminal-history-before-attaching.md), [ADR-0008](../adr/0008-approve-and-merge-as-the-owner-from-the-desktop.md), [ADR-0009](../adr/0009-read-check-runs-only-with-a-token-that-can.md), [ADR-0010](../adr/0010-act-as-the-owner-through-a-github-app-user-token.md), [ADR-0011](../adr/0011-act-where-the-owner-can-bypass-only-on-rules-pocket-proves.md), [ADR-0012](../adr/0012-port-the-window-to-nsgo-on-the-shared-kit.md)
 - Repository structure: [agent-ready repository](agent-ready-repository.md)
-- Built in: [roadmap](../plans/roadmap.md)
+- Built in: [roadmap](../plans/roadmap.md), [the NSGo client](../plans/nsgo-port.md)
