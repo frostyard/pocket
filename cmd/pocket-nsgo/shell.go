@@ -28,6 +28,7 @@ func (a *App) shellView(cx *core.Scope) core.Node {
 		Auxiliary:  core.Points(a.settings.Widths["activity"]),
 	}
 	inspectorOpen := a.settings.Collapsed == nil || !a.settings.Collapsed["inspector"]
+	a.bindShellKeys(cx)
 	return workspaceui.Shell{
 		Brand:         "Pocket",
 		Actions:       []core.Node{a.toolbar(cx)},

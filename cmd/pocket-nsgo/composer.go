@@ -279,6 +279,9 @@ func (a *App) send(text, mode string) {
 		if a.runBuiltin(cmd, strings.TrimSpace(args)) {
 			return
 		}
+		if a.runExtensionCommand(text) {
+			return
+		}
 	}
 	if strings.HasPrefix(text, "@") && a.team.on {
 		name, task, _ := strings.Cut(text[1:], " ")

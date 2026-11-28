@@ -93,7 +93,7 @@ func rootWith(opts Options) func(cx *core.Scope) core.Node {
 				a.setBadge(a.inboxCount())
 			}
 		})
-		a.bindKeys(cx)
+		a.bindWindowKeys(cx)
 		a.Start()
 		return workspaceui.Frame(core.View{TestID: "zoom", Style: core.Style{TransformOrigin: core.ObjectPosition{X: core.PositionStart, Y: core.PositionStart}},
 			StyleFunc: func() core.Style {

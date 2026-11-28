@@ -149,23 +149,25 @@ func (a *App) zoomCommands() []command {
 // has the focus. On macOS they are ⌘ keys, which never reach a shell.
 var shellKeys = []string{"new", "switcher", "allow", "deny", "focus", "find-session", "quit", "inbox", "motion", "team", "board", "numbers", "wiki", "artifacts", "terminal", "activity", "zoom-in", "zoom-in-plus", "zoom-out", "zoom-reset", "next-waiting", "dnd", "new-terminal"}
 
-// bindKeys binds the commands' keys for the window, and the palette's.
+// windowKey reports whether command id whose keys work on the sign-in screen too.
+func windowKey(id string) bool { return strings.HasPrefix(id, "zoom") || id == "quit" }
+
+// bindKeys binds the commands' keys, and the palette's, in two places: the
+// zoom's and Quit at the window's root, so that they work on the sign-in
+// screen too (bindWindowKeys), and every other command in the shell
+// (bindShellKeys). A binding of the shell rests while a dialog of the
+// window covers it, so a dialog keeps Esc and the keys it uses.
 func (a *App) bindKeys(cx *core.Scope) {
-	for _, c := range a.commands() {
-		if c.keys == "" {
-			continue
-		}
-		id := c.id
-		cx.OnKeyWith(c.keys, core.KeyOptions{When: c.when}, func() {
-			if !a.signedIn() && !strings.HasPrefix(id, "zoom") && id != "quit" {
-				return
-			}
-			if a.terms.focused && runtime.GOOS != "darwin" && slices.Contains(shellKeys, id) {
-				return
-			}
-			a.runCommand(id)
-		})
-	}
+	a.bindWindowKeys(cx)
+	a.bindShellKeys(cx)
+}
+
+// bindWindowKeys binds the keys that work on the sign-in screen too.
+func (a *App) bindWindowKeys(cx *core.Scope) { a.bindCommands(cx, windowKey) }
+
+// bindShellKeys binds the signed-in window's keys, in the shell's scope.
+func (a *App) bindShellKeys(cx *core.Scope) {
+	a.bindCommands(cx, func(id string) bool { return !windowKey(id) })
 	cx.OnKey("mod+k", func() {
 		if a.signedIn() {
 			a.showPalette()
@@ -176,6 +178,25 @@ func (a *App) bindKeys(cx *core.Scope) {
 			a.showPalette()
 		}
 	})
+}
+
+// bindCommands binds the keys of the commands which says.
+func (a *App) bindCommands(cx *core.Scope, which func(id string) bool) {
+	for _, c := range a.commands() {
+		if c.keys == "" || !which(c.id) {
+			continue
+		}
+		id := c.id
+		cx.OnKeyWith(c.keys, core.KeyOptions{When: c.when}, func() {
+			if !a.signedIn() && !windowKey(id) {
+				return
+			}
+			if a.terms.focused && runtime.GOOS != "darwin" && slices.Contains(shellKeys, id) {
+				return
+			}
+			a.runCommand(id)
+		})
+	}
 }
 
 // runCommand runs command id when it is enabled.

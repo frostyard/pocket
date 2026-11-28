@@ -65,7 +65,7 @@ func startWindow(t *testing.T, opts Options, setup func(a *App)) (*nsgotest.App,
 			setup(a)
 		}
 	}
-	app := nsgotest.Start(t, func(cx *core.Scope) core.Node { return rootWith(opts)(cx) }, nsgotest.Size(1440, 900))
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node { return rootWith(opts)(cx) }, nsgotest.Size(1440, 900), nsgotest.Idiom(core.IdiomDesktop))
 	if got == nil {
 		t.Fatal("the window made no App")
 	}
