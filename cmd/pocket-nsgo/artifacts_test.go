@@ -163,7 +163,7 @@ func TestSVGFailureStaysUntilTryAgain(t *testing.T) {
 		a.selected = "x:artifacts"
 		a.arts = artifacts{loaded: true, sel: "7/pic", list: []pocket.Artifact{{Session: 7, ID: "pic", Title: "Picture", Type: "svg", Current: 1, Versions: 1}}}
 	})
-	app.WaitFor("text:Drawing Picture", wait)
+	app.WaitFor("id:artifact-preview >> text:Drawing Picture", wait)
 	app.Post(a.changed)
 	app.Settle()
 	mu.Lock()
