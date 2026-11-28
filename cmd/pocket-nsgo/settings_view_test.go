@@ -91,7 +91,7 @@ func TestSettingsQuietHoursFields(t *testing.T) {
 // desktop at once.
 func TestSettingsSendsATestNotification(t *testing.T) {
 	a, _ := teamLoopApp(t)
-	rec := &shown{}
+	rec := &shownNotes{}
 	a.opts.Notify = rec
 	st := settingsAt(t, a, "notifications")
 	if err := st.Click("Send a test notification"); err != nil {

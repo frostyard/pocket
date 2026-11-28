@@ -2398,7 +2398,7 @@ func (a *App) mergeDialogBody(cx *core.Scope, v mergeDialogLook) core.Node {
 	var rows []core.Node
 	for i, it := range v.Items {
 		if i > 0 {
-			rows = append(rows, hairline(cx))
+			rows = append(rows, settingsHairline(cx))
 		}
 		rows = append(rows, mergeItemRow(cx, it))
 	}
@@ -2431,8 +2431,8 @@ func (a *App) mergeDialogBody(cx *core.Scope, v mergeDialogLook) core.Node {
 	return core.View{Style: core.Style{Gap: workspaceui.SpaceM}, Children: out}
 }
 
-// hairline is a rule between rows.
-func hairline(cx *core.Scope) core.Node {
+// settingsHairline is a rule between rows.
+func settingsHairline(cx *core.Scope) core.Node {
 	return core.View{Style: core.Style{Height: core.Pt(1)}, StyleFunc: ui.Filled(ui.ColorsOf(cx).Border)}
 }
 

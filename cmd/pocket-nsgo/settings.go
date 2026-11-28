@@ -257,12 +257,6 @@ func (a *App) aboutSettings() ui.SettingsCategory {
 	return ui.SettingsCategory{ID: "about", Title: "About", Icon: lucide.Info, Groups: []ui.SettingsGroup{{ID: "about", Items: items}}}
 }
 
-// fact is a label and its value, in the code face when Mono.
-type fact struct {
-	Key, Value string
-	Mono       bool
-}
-
 // factItem is a fact as a row of Settings, its value selectable.
 func factItem(f fact) ui.SettingsItem {
 	value := core.Text{Content: f.Value, Style: ui.TypeBody, Selectable: core.SelectableOn}

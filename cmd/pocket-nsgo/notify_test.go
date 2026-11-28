@@ -12,22 +12,22 @@ import (
 
 // shown records the notifications the app hands to the desktop, and their
 // click actions.
-type shown struct {
+type shownNotes struct {
 	titles []string
 	clicks []func()
 }
 
-func (s *shown) Notify(title, body string, onClick func()) {
+func (s *shownNotes) Notify(title, body string, onClick func()) {
 	s.titles = append(s.titles, title)
 	s.clicks = append(s.clicks, onClick)
 }
 
 // notifyApp is an app with a team's sessions, a notifier that records,
 // and a clock and timers the test moves.
-func notifyApp(t *testing.T) (*App, *shown, *uiLoop, *[]func()) {
+func notifyApp(t *testing.T) (*App, *shownNotes, *uiLoop, *[]func()) {
 	t.Helper()
 	a, loop := teamLoopApp(t)
-	rec := &shown{}
+	rec := &shownNotes{}
 	timers := &[]func(){}
 	a.opts.Notify = rec
 	a.opts.After = func(_ time.Duration, fn func()) { *timers = append(*timers, fn) }
