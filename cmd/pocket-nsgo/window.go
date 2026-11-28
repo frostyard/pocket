@@ -46,8 +46,8 @@ func newPalette(cx *core.Scope) *palette {
 	return &palette{open: core.NewSignal(cx, false), sessions: core.NewSignal(cx, false)}
 }
 
-// commands are the window's commands, as the MyGo client's table had them
-// (Arrakis's left out).
+// commands are the window's commands: the palette lists them, and their
+// keys run them (bindKeys).
 func (a *App) commands() []command {
 	inSession := func() (bool, string) { return a.current != 0, "No session is open" }
 	busy := func() (bool, string) { return a.current != 0 && a.view.Live.Busy, "Pi is not working here" }

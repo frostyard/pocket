@@ -8,7 +8,7 @@ import (
 
 // How the App's state reaches NSGo's views.
 //
-// The App is plain state, as it was under MyGo: request completions, stream
+// The App is plain state: request completions, stream
 // events and presses change its fields on the UI thread (NSGo's engine
 // goroutine). Each change bumps one revision signal (changed). A view reads
 // that revision, so it follows every change; to stay calm it draws from a
