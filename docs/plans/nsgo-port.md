@@ -115,8 +115,15 @@ with protocol tests; their views are not built yet.
 
 **Dropped (the owner, 2026-11-28):** the collaboration of several people
 (chat, reactions, pins, shared notes, turns, typing, presence) and people and
-invites. **Left out unless the owner asks:** driving Pi's browser (Pocket
-watches it read-only by design).
+invites.
+
+**Nice to have (the owner, 2026-11-28):** driving Pi's browser from the
+browser watch, where it is not a long stretch: clicks and keys on the frame
+(`POST /api/c/:id/browser/input`), navigate, back, forward, reload, the
+viewport, open and stop (`browser/navigate`, `back`, `forward`, `reload`,
+`viewport`, `open`, `stop`), and the console and dev servers
+(`GET browser/console`, `browser/servers`). Watching stays explicit, and
+driving it asks the owner to take control first.
 
 - **Done when:** the first group is built and checked against a real server,
   and the owner has said which of the second group to build.
