@@ -285,4 +285,4 @@ nsgo-live:
 	cd $(NSGO_DIR) && $(NSGO_LIVE) .
 nsgo-pictures:
 	@command -v xvfb-run >/dev/null 2>&1 || { echo "make nsgo-pictures needs xvfb-run (the xvfb package)"; exit 1; }
-	cd $(NSGO_DIR) && $(NSGO_LIVE) -run '^TestPictures' -screenshots comparison/linux .
+	cd $(NSGO_DIR) && POCKET_SNAPSHOT_DIR=comparison/linux $(NSGO_LIVE) -run '^TestPictures' -screenshots comparison/linux .

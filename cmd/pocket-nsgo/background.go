@@ -286,7 +286,7 @@ func (a *App) backgroundBody(cx *core.Scope, v backgroundShown) core.Node {
 			}
 			colors := ui.ColorsOf(cx)
 			out = append(out, core.View{Style: core.Style{CornerRadius: ui.RadiusInset, Overflow: core.Hidden},
-				StyleFunc: func() core.Style { return core.Style{Background: colors.Code()} }, Children: []core.Node{
+				StyleFunc: func() core.Style { return core.Style{Background: colors.Inset()} }, Children: []core.Node{
 					core.Scroll{TestID: "background-output", Style: core.Style{Height: core.Pt(backgroundOutputHeight)}, Children: []core.Node{
 						core.View{Style: core.Style{Padding: core.All(workspaceui.SpaceS)}, Children: []core.Node{mono(v.output)}}}}}})
 		}

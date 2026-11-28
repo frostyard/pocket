@@ -496,7 +496,7 @@ func (l sessionLabel) Render(cx *core.Scope) core.Node {
 	case r.alert != "":
 		icon, tint = lucide.CircleAlert, colors.Danger
 	}
-	title := core.Text{Content: r.title, MaxLines: 1, Style: ui.TypeBody.Merge(core.Style{FlexShrink: 1, MinWidth: core.Pt(0)})}
+	title := core.Text{Content: r.title, MaxLines: 1, Style: ui.TypeBody.Merge(core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)})}
 	if r.dim {
 		title.StyleFunc = ui.Colored(colors.Muted)
 	}
@@ -505,9 +505,8 @@ func (l sessionLabel) Render(cx *core.Scope) core.Node {
 		title,
 	}
 	if r.tag != "" {
-		children = append(children, core.Text{Content: r.tag, MaxLines: 1, Style: ui.TypeCaption.Merge(core.Style{FlexShrink: 2, MinWidth: core.Pt(0)}), StyleFunc: ui.Colored(colors.Muted)})
+		children = append(children, core.Text{Content: r.tag, MaxLines: 1, Style: ui.TypeCaption.Merge(core.Style{FlexShrink: 2, MinWidth: core.Pt(0), MaxWidth: core.Pct(40)}), StyleFunc: ui.Colored(colors.Muted)})
 	}
-	children = append(children, ui.Spacer{})
 	if r.busy && r.count == "" {
 		children = append(children, ui.Spinner{Size: 12})
 	}
@@ -528,7 +527,7 @@ func (l sessionLabel) Render(cx *core.Scope) core.Node {
 	if r.alert != "" {
 		label += ", " + r.alert
 	}
-	return core.View{Label: label, Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceXS + 2, FlexGrow: 1, MinWidth: core.Pt(0),
+	return core.View{Label: label, Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceS, FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0),
 		Padding: core.Edges{Left: workspaceui.Indent(l.depth)}}, Children: children}
 }
 

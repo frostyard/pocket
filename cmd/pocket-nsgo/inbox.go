@@ -709,8 +709,8 @@ func subjectBox(cx *core.Scope, text string, max core.Points) core.Node {
 	if len(text) > 20000 {
 		text = text[:10000] + "\n…\n" + text[len(text)-10000:]
 	}
-	return core.View{Style: core.Style{CornerRadius: ui.RadiusInset, Overflow: core.Hidden}, StyleFunc: ui.Filled(ui.ColorsOf(cx).Code), Children: []core.Node{
-		ui.ScrollView{Style: core.Style{MaxHeight: core.Pt(max)}, EdgeColor: ui.ColorsOf(cx).Code, Children: []core.Node{
+	return core.View{Style: core.Style{CornerRadius: ui.RadiusInset, Overflow: core.Hidden}, StyleFunc: ui.Filled(ui.ColorsOf(cx).Inset), Children: []core.Node{
+		ui.ScrollView{Style: core.Style{MaxHeight: core.Pt(max)}, EdgeColor: ui.ColorsOf(cx).Inset, Children: []core.Node{
 			core.View{Style: core.Style{Padding: core.Symmetric(workspaceui.SpaceS, workspaceui.SpaceM)}, Children: []core.Node{mono(text)}},
 		}},
 	}}

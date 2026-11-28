@@ -990,7 +990,7 @@ const subjectBoxHeight core.Points = 160
 func approvalSubjectBox(cx *core.Scope, text string) core.Node {
 	colors := ui.ColorsOf(cx)
 	return core.View{Style: core.Style{CornerRadius: ui.RadiusInset, MinWidth: core.Pt(0), Overflow: core.Hidden},
-		StyleFunc: func() core.Style { return core.Style{Background: colors.Code()} },
+		StyleFunc: func() core.Style { return core.Style{Background: colors.Inset()} },
 		Children: []core.Node{core.Scroll{Style: core.Style{MaxHeight: core.Pt(subjectBoxHeight)}, Children: []core.Node{
 			core.View{Style: core.Style{Padding: core.Symmetric(workspaceui.SpaceXS, workspaceui.SpaceS)}, Children: []core.Node{mono(text)}}}}}}
 }
