@@ -3,7 +3,6 @@ package main
 import (
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/frostyard/frostui/workspaceui"
 	"github.com/nsgo-dev/nsgo/core"
@@ -11,19 +10,16 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-// wait is how long a test waits for work on another goroutine.
-const wait = 5 * time.Second
+// motionRoutes answers a test's requests with its own function.
+type motionRoutes func(*http.Request) (*http.Response, error)
 
-// routes answers a test's requests with its own function.
-type routes func(*http.Request) (*http.Response, error)
-
-func (f routes) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+func (f motionRoutes) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 // startPart starts a window that draws one part alone, over the made-up
 // team's state: setup changes the state first, then view draws the part
 // with the window's dialogs over it, on a desktop, where the keyboard
 // focuses what takes presses. The window never connects.
-func startPart(t *testing.T, setup func(a *App), view func(cx *core.Scope, a *App) core.Node) (*nsgotest.App, *App) {
+func startMotionPart(t *testing.T, setup func(a *App), view func(cx *core.Scope, a *App) core.Node) (*nsgotest.App, *App) {
 	t.Helper()
 	opts := testOptions(t)
 	var got *App
@@ -106,7 +102,7 @@ func TestMotionShowsAFailedReadWithTryAgain(t *testing.T) {
 		a.selected = "x:motion"
 	})
 	app.Find("text:Reading the Desk: The Desk is not reachable")
-	a.link.client.HTTP = &http.Client{Transport: routes(func(r *http.Request) (*http.Response, error) {
+	a.link.client.HTTP = &http.Client{Transport: motionRoutes(func(r *http.Request) (*http.Response, error) {
 		return reply(r, `{"threads":[{"id":"T5","title":"Read again","state":"open","next":"agent"}]}`), nil
 	})}
 	app.Press("role:button Try again")
@@ -123,7 +119,7 @@ func TestBoardShowsRowsByStateAndLaunchesPicks(t *testing.T) {
 		t.Fatal("the launch of the 1 pick is not offered")
 	}
 	posts := make(chan string, 1)
-	a.link.client.HTTP = &http.Client{Transport: routes(func(r *http.Request) (*http.Response, error) {
+	a.link.client.HTTP = &http.Client{Transport: motionRoutes(func(r *http.Request) (*http.Response, error) {
 		if r.Method == "POST" {
 			posts <- r.URL.Path
 			return reply(r, `{"text":"Rows queued"}`), nil
@@ -145,7 +141,7 @@ func TestNumbersShowsTilesDaysAndRepositories(t *testing.T) {
 	see(t, app, "2026-10-14 to 2026-11-12", "Completion", "99.1%", "1147 of 1157 closures", "Closed well", "269 a week",
 		"Cycle time", "54 min", "PRs merged", "1304", "Model cost", "$412.37", "Tokens", "1.9B", "Time to solve",
 		"Closed well, by day", "Threads closed well", "By repository", "frostyard/frostmail", "All owners", "All repositories")
-	a.link.client.HTTP = &http.Client{Transport: routes(func(r *http.Request) (*http.Response, error) {
+	a.link.client.HTTP = &http.Client{Transport: motionRoutes(func(r *http.Request) (*http.Response, error) {
 		return reply(r, `{"threads":[{"id":"T1452","kind":"success","state":"closed","repo":"frostyard/frostnotes"}]}`), nil
 	})}
 	app.Press("id:tile-Closed well")
@@ -162,7 +158,7 @@ func TestNumbersRangeReadsAgain(t *testing.T) {
 	app.Press("id:place-numbers")
 	app.Find("id:numbers")
 	asked := make(chan string, 4)
-	a.link.client.HTTP = &http.Client{Transport: routes(func(r *http.Request) (*http.Response, error) {
+	a.link.client.HTTP = &http.Client{Transport: motionRoutes(func(r *http.Request) (*http.Response, error) {
 		asked <- r.URL.Query().Get("from")
 		return reply(r, `{"asOf":1,"range":{"from":"2026-11-06","to":"2026-11-12"}}`), nil
 	})}

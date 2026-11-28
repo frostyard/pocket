@@ -10,19 +10,11 @@ import (
 	"github.com/frostyard/pocket/internal/pocket"
 )
 
-// countPosts counts the completions the UI thread ran from here on.
-func countPosts(a *App) func() int {
-	n := 0
-	post := a.post
-	a.post = func(fn func()) { post(func() { fn(); n++ }) }
-	return func() int { return n }
-}
-
 func TestNumbersLatestScopeWinsAndRecordsUseShownScope(t *testing.T) {
 	app, a := startTeam(t)
 	ran := countPosts(a)
 	entered, release := make(chan struct{}), make(chan struct{})
-	a.link.client.HTTP = &http.Client{Transport: routes(func(r *http.Request) (*http.Response, error) {
+	a.link.client.HTTP = &http.Client{Transport: motionRoutes(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Path == "/api/x/desk/dashboard/records" {
 			q := r.URL.Query()
 			if q.Get("repo") != "example/tools" || q.Get("owner") != "" || q.Get("from") != "2026-11-06" || q.Get("to") != "2026-11-12" {
@@ -84,7 +76,7 @@ func TestNumbersFiltersAndDrilldown(t *testing.T) {
 	app.Find("text:Completion: successful latest closures")
 	// Unattributed records ask for the shown range, without a scope.
 	asked := make(chan string, 1)
-	a.link.client.HTTP = &http.Client{Transport: routes(func(r *http.Request) (*http.Response, error) {
+	a.link.client.HTTP = &http.Client{Transport: motionRoutes(func(r *http.Request) (*http.Response, error) {
 		asked <- r.URL.RawQuery
 		return reply(r, `{"threads":[]}`), nil
 	})}
@@ -101,7 +93,7 @@ func TestNumberRecords(t *testing.T) {
 	if err := pocket.Decode([]byte(`{"threads":[{"id":"T1","repo":"example/tools","state":"closed","kind":"success"},{"id":"T2","state":"closed","kind":"failed","gone":true}],"prs":[{"ref":"example/tools#8","state":"MERGED","events":["merged"],"threads":["T1"]}],"truncated":{"threads":2}}`), &data); err != nil {
 		t.Fatal(err)
 	}
-	app, a := startPart(t, func(a *App) {
+	app, a := startMotionPart(t, func(a *App) {
 		a.desk.records = &numberRecords{open: true, metric: "All records", query: pocket.DashboardQuery{From: "2026-11-01", To: "2026-11-12", Repo: "example/tools"}, data: &data}
 	}, func(*core.Scope, *App) core.Node { return nil })
 	app.Find("id:number-records")
@@ -127,7 +119,7 @@ func TestNumberRecordOpensClosedThreadOutsideDesk(t *testing.T) {
 				a.desk.records = &numberRecords{open: true, metric: metric, data: &data}
 				a.selected = "x:numbers"
 			})
-			a.link.client.HTTP = &http.Client{Transport: routes(func(r *http.Request) (*http.Response, error) {
+			a.link.client.HTTP = &http.Client{Transport: motionRoutes(func(r *http.Request) (*http.Response, error) {
 				if r.URL.Path == "/api/x/desk/threads/T900" {
 					return reply(r, `{"thread":{"id":"T900","title":"Completed long ago","state":"closed"},"reports":[{"text":"Old completion report"}]}`), nil
 				}
@@ -146,12 +138,12 @@ func TestNumberRecordOpensClosedThreadOutsideDesk(t *testing.T) {
 }
 
 func TestNumberThreadContextOffersAnotherRead(t *testing.T) {
-	app, a := startPart(t, func(a *App) {
+	app, a := startMotionPart(t, func(a *App) {
 		a.threadSel = "T900"
 		a.desk.recordThread = &numberThread{id: "T900", err: "Not found"}
 	}, func(cx *core.Scope, a *App) core.Node { return a.numberThreadContext(cx) })
 	app.Find("text:Could not read T900: Not found")
-	a.link.client.HTTP = &http.Client{Transport: routes(func(r *http.Request) (*http.Response, error) {
+	a.link.client.HTTP = &http.Client{Transport: motionRoutes(func(r *http.Request) (*http.Response, error) {
 		return reply(r, `{"thread":{"id":"T900","title":"Completed long ago","state":"closed"}}`), nil
 	})}
 	app.Press("role:button Read thread again")

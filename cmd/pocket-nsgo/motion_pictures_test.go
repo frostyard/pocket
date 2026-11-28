@@ -13,7 +13,7 @@ func TestPicturesMotion(t *testing.T) {
 	}
 	app, a := startTeam(t)
 	// Every read fails, so the fixture's Desk stays as it is.
-	a.link.client.HTTP = &http.Client{Transport: routes(func(r *http.Request) (*http.Response, error) {
+	a.link.client.HTTP = &http.Client{Transport: motionRoutes(func(r *http.Request) (*http.Response, error) {
 		resp := reply(r, `{"error":"offline"}`)
 		resp.StatusCode = http.StatusServiceUnavailable
 		return resp, nil

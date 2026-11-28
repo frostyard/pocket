@@ -14,7 +14,7 @@ import (
 // startBars draws the daily bars of d alone.
 func startBars(t *testing.T, d *pocket.Dashboard) (*nsgotest.App, *App) {
 	t.Helper()
-	return startPart(t, nil, func(cx *core.Scope, a *App) core.Node { return a.dailyBars(cx, dailyDays(d)) })
+	return startMotionPart(t, nil, func(cx *core.Scope, a *App) core.Node { return a.dailyBars(cx, dailyDays(d)) })
 }
 
 func TestDailyBarsShowQuantitiesAndHoveredDay(t *testing.T) {

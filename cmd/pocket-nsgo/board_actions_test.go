@@ -22,7 +22,7 @@ func TestBoardEditUsesOpenedRevisionAndRefreshesConflict(t *testing.T) {
 	editor := &boardEditor{row: row, action: "edit", max: "8", until: "22:00"}
 	a.desk.boardEditors = map[int]*boardEditor{2: editor}
 	a.desk.board.Rows[0].Rev = 4 // a refresh must not change the form's expected revision
-	a.link.client.HTTP = &http.Client{Transport: routes(func(r *http.Request) (*http.Response, error) {
+	a.link.client.HTTP = &http.Client{Transport: motionRoutes(func(r *http.Request) (*http.Response, error) {
 		if r.Method == "POST" {
 			if r.URL.Path != "/api/x/desk/board/7" {
 				t.Errorf("path %s", r.URL.Path)
@@ -60,7 +60,7 @@ func TestBoardFailedSupervisorReadRestoresDisplayedBoard(t *testing.T) {
 	sup := 7
 	a.desk.board = &pocket.Board{Supervisor: &sup}
 	a.desk.boardChosen = 8
-	a.link.client.HTTP = &http.Client{Transport: routes(func(r *http.Request) (*http.Response, error) {
+	a.link.client.HTTP = &http.Client{Transport: motionRoutes(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Query().Get("supervisor") != "8" {
 			t.Errorf("wrong choice %s", r.URL)
 		}
@@ -108,7 +108,7 @@ func TestBoardDetailsAndActions(t *testing.T) {
 		t.Fatal("a valid maximum cannot be saved")
 	}
 	posts := make(chan map[string]any, 1)
-	a.link.client.HTTP = &http.Client{Transport: routes(func(r *http.Request) (*http.Response, error) {
+	a.link.client.HTTP = &http.Client{Transport: motionRoutes(func(r *http.Request) (*http.Response, error) {
 		if r.Method == "POST" {
 			var body map[string]any
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -139,7 +139,7 @@ func TestBoardFallbackFollowsReturnedSupervisor(t *testing.T) {
 	a.desk.boardChosen = 8
 	a.desk.boardEditors = map[int]*boardEditor{2: {action: "drop"}}
 	posts := make(chan string, 1)
-	a.link.client.HTTP = &http.Client{Transport: routes(func(r *http.Request) (*http.Response, error) {
+	a.link.client.HTTP = &http.Client{Transport: motionRoutes(func(r *http.Request) (*http.Response, error) {
 		if r.Method == "POST" {
 			posts <- r.URL.Path
 			return reply(r, `{"text":"Picked"}`), nil
@@ -169,7 +169,7 @@ func TestBoardRetryKeyIgnoresDisplayFactsAndShowsLaunchPass(t *testing.T) {
 	a.desk.board = &pocket.Board{Supervisor: &sup, Rows: []pocket.BoardRow{{ID: 2, Rev: 3, State: "picked"}}}
 	keys := make(chan string, 2)
 	calls := 0
-	a.link.client.HTTP = &http.Client{Transport: routes(func(r *http.Request) (*http.Response, error) {
+	a.link.client.HTTP = &http.Client{Transport: motionRoutes(func(r *http.Request) (*http.Response, error) {
 		if r.Method == "POST" {
 			var body struct{ Key string }
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -200,7 +200,7 @@ func TestBoardRetryKeyIgnoresDisplayFactsAndShowsLaunchPass(t *testing.T) {
 func TestBoardControlsFollowRowState(t *testing.T) {
 	for state, want := range map[string][]string{"proposed": {"Edit limits", "Drop…"}, "picked": {"Edit limits", "Drop…"}, "waiting": {"Drop…"}, "failed": {"Reopen"}, "unknown": {"Resolve…"}, "starting": {}, "launched": {}, "dropped": {}} {
 		t.Run(state, func(t *testing.T) {
-			app, _ := startPart(t, nil, func(cx *core.Scope, a *App) core.Node {
+			app, _ := startMotionPart(t, nil, func(cx *core.Scope, a *App) core.Node {
 				return a.boardRowDetails(cx, pocket.BoardRow{ID: 2, State: state})
 			})
 			app.Find("id:board-row-details-2")
@@ -216,7 +216,7 @@ func TestBoardControlsFollowRowState(t *testing.T) {
 func TestBoardResolveLinksThreadOrMarksFailed(t *testing.T) {
 	sup := 7
 	row := pocket.BoardRow{ID: 3, Rev: 2, State: "unknown", Title: "Launch unknown"}
-	app, a := startPart(t, func(a *App) {
+	app, a := startMotionPart(t, func(a *App) {
 		a.desk.board = &pocket.Board{Supervisor: &sup, Rows: []pocket.BoardRow{row}}
 	}, func(cx *core.Scope, a *App) core.Node { return a.boardRowDetails(cx, row) })
 	app.Press("role:button Resolve…")
@@ -229,7 +229,7 @@ func TestBoardResolveLinksThreadOrMarksFailed(t *testing.T) {
 		t.Fatal("Link thread is off with a thread")
 	}
 	posts := make(chan map[string]any, 1)
-	a.link.client.HTTP = &http.Client{Transport: routes(func(r *http.Request) (*http.Response, error) {
+	a.link.client.HTTP = &http.Client{Transport: motionRoutes(func(r *http.Request) (*http.Response, error) {
 		if r.Method == "POST" {
 			var body map[string]any
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -250,7 +250,7 @@ func TestBoardResolveLinksThreadOrMarksFailed(t *testing.T) {
 func TestBoardDropAsksToConfirmAndCancels(t *testing.T) {
 	sup := 7
 	row := pocket.BoardRow{ID: 4, Rev: 1, State: "waiting"}
-	app, a := startPart(t, func(a *App) {
+	app, a := startMotionPart(t, func(a *App) {
 		a.desk.board = &pocket.Board{Supervisor: &sup, Rows: []pocket.BoardRow{row}}
 	}, func(cx *core.Scope, a *App) core.Node { return a.boardRowDetails(cx, row) })
 	app.Press("role:button Drop…")

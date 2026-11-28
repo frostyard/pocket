@@ -15,7 +15,7 @@ func detailApp(t *testing.T, desk string) (app *nsgotest.App, a *App, reads chan
 	reads = make(chan chan string, 4)
 	app, a = startTeam(t)
 	ran = countPosts(a)
-	a.link.client.HTTP = &http.Client{Transport: routes(func(r *http.Request) (*http.Response, error) {
+	a.link.client.HTTP = &http.Client{Transport: motionRoutes(func(r *http.Request) (*http.Response, error) {
 		switch r.URL.Path {
 		case "/api/x/desk/threads/T7":
 			answer := make(chan string, 1)

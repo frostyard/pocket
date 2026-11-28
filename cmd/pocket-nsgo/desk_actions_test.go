@@ -19,7 +19,7 @@ func TestThreadActionConflictRefreshesAndKeepsReason(t *testing.T) {
 	app, a := startTeam(t)
 	var writes, reads atomic.Int32
 	release := make(chan struct{})
-	a.link.client.HTTP = &http.Client{Transport: routes(func(r *http.Request) (*http.Response, error) {
+	a.link.client.HTTP = &http.Client{Transport: motionRoutes(func(r *http.Request) (*http.Response, error) {
 		if r.Method == "POST" {
 			writes.Add(1)
 			if r.URL.Path != "/api/x/desk/threads/T1/drop" {
@@ -56,12 +56,12 @@ func TestThreadActionConflictRefreshesAndKeepsReason(t *testing.T) {
 // startActions draws thread th's actions alone.
 func startActions(t *testing.T, th *pocket.DeskThread, setup func(a *App)) (*nsgotest.App, *App) {
 	t.Helper()
-	return startPart(t, setup, func(cx *core.Scope, a *App) core.Node { return a.threadActions(cx, th) })
+	return startMotionPart(t, setup, func(cx *core.Scope, a *App) core.Node { return a.threadActions(cx, th) })
 }
 
 func TestDueWatchIsAnInboxDecisionAndActions(t *testing.T) {
 	th := pocket.DeskThread{ID: "T1", Title: "Check the build after deployment", Origin: "delegate", State: "open", Watch: &pocket.DeskWatch{CheckOn: "2026-11-12", Check: "Check that all builds are green", Due: true}}
-	app, a := startPart(t, func(a *App) {
+	app, a := startMotionPart(t, func(a *App) {
 		a.setSessions(nil)
 		a.lessons = lessons{}
 		a.desk = desk{view: &pocket.DeskView{Threads: []pocket.DeskThread{th}}}
@@ -161,7 +161,7 @@ func TestThreadWatchFormPostsAndKeepsTextOnFailure(t *testing.T) {
 	th := &pocket.DeskThread{ID: "T3", State: "open", Origin: "delegate"}
 	app, a := startActions(t, th, nil)
 	posts := make(chan map[string]any, 2)
-	a.link.client.HTTP = &http.Client{Transport: routes(func(r *http.Request) (*http.Response, error) {
+	a.link.client.HTTP = &http.Client{Transport: motionRoutes(func(r *http.Request) (*http.Response, error) {
 		if r.Method == "POST" {
 			var body map[string]any
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -202,7 +202,7 @@ func TestFoundWorkAttachesToAnOpenThread(t *testing.T) {
 		t.Fatal("Attach is on without a thread")
 	}
 	posts := make(chan map[string]any, 1)
-	a.link.client.HTTP = &http.Client{Transport: routes(func(r *http.Request) (*http.Response, error) {
+	a.link.client.HTTP = &http.Client{Transport: motionRoutes(func(r *http.Request) (*http.Response, error) {
 		if r.Method == "POST" {
 			if r.URL.Path != "/api/x/desk/threads/T9/attach" {
 				t.Errorf("path %s", r.URL.Path)
@@ -233,7 +233,7 @@ func TestDeskSeenKeepsPreviousLookAndReadyLevelOrder(t *testing.T) {
 	a.setSessions(nil)
 	a.lessons = lessons{}
 	var seen atomic.Int32
-	a.link.client.HTTP = &http.Client{Transport: routes(func(r *http.Request) (*http.Response, error) {
+	a.link.client.HTTP = &http.Client{Transport: motionRoutes(func(r *http.Request) (*http.Response, error) {
 		if r.Method == "POST" && r.URL.Path == "/api/x/desk/seen" {
 			seen.Add(1)
 			return reply(r, `{}`), nil
@@ -270,7 +270,7 @@ func TestDeskSeenKeepsPreviousLookAndReadyLevelOrder(t *testing.T) {
 }
 
 func TestDeskSupplementaryLists(t *testing.T) {
-	app, a := startPart(t, func(a *App) {
+	app, a := startMotionPart(t, func(a *App) {
 		a.desk.view = &pocket.DeskView{PlansDone: 1, Others: map[string]int{"example/tools": 2}, OtherPRs: map[string][]pocket.OtherPR{"example/tools": {{Ref: "example/tools#4", Title: "Update dependencies", Author: "dependabot", URL: "https://example.org/pr/4"}}}, Issues: &pocket.DeskIssues{OK: true, Items: []pocket.QueuedIssue{{Ref: "example/tools#8", Title: "Add a search field", Names: []string{"needs-plan"}, By: "owner", Urgent: true, URL: "https://example.org/issues/8"}}}}
 		a.desk.completedLoaded = true
 		a.desk.completed = []pocket.CompletedPlan{{ID: "T1", Title: "Improve the build", Lead: "duncan", Outcome: "verified", Rounds: 1, Session: 8}}
@@ -289,11 +289,11 @@ func TestDeskSupplementaryLists(t *testing.T) {
 }
 
 func TestCompletedPlansReadWhenTheListOpens(t *testing.T) {
-	app, a := startPart(t, func(a *App) {
+	app, a := startMotionPart(t, func(a *App) {
 		a.desk.view = &pocket.DeskView{PlansDone: 1}
 	}, func(cx *core.Scope, a *App) core.Node { return a.deskExtras(cx, a.desk.view) })
 	asked := make(chan string, 2)
-	a.link.client.HTTP = &http.Client{Transport: routes(func(r *http.Request) (*http.Response, error) {
+	a.link.client.HTTP = &http.Client{Transport: motionRoutes(func(r *http.Request) (*http.Response, error) {
 		asked <- r.URL.Path
 		return reply(r, `{"plans":[{"id":"T7","title":"Ship the dashboard","lead":"sheeana","outcome":"verified","rounds":2}]}`), nil
 	})}
@@ -355,7 +355,7 @@ func TestThreadActionBodies(t *testing.T) {
 		t.Run(tc.action, func(t *testing.T) {
 			app, a := startTeam(t)
 			posts := make(chan map[string]any, 1)
-			a.link.client.HTTP = &http.Client{Transport: routes(func(r *http.Request) (*http.Response, error) {
+			a.link.client.HTTP = &http.Client{Transport: motionRoutes(func(r *http.Request) (*http.Response, error) {
 				if r.Method == "POST" {
 					if r.URL.Path != "/api/x/desk/threads/T1/"+tc.action {
 						t.Errorf("path %s", r.URL)
