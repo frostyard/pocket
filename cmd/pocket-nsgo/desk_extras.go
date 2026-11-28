@@ -269,19 +269,25 @@ func (a *App) extrasPRRow(cx *core.Scope, pr pocket.OtherPR) core.Node {
 
 // queuedIssueView is the issue queue as the list shows it.
 type queuedIssueView struct {
-	Off, OK bool
-	Err     string
-	Items   []queuedIssue
+	Off, OK    bool
+	Err        string
+	Incomplete string
+	Items      []queuedIssue
+	Ignored    []string
 }
 
 // queuedIssue is an issue of the queue.
 type queuedIssue struct {
 	Ref, Head, Who, Fixed, URL string
 	Urgent, Unverified         bool
+	Parts                      int
 	Threads                    []threadTarget
 }
 
-// queuedIssues is the Desk's issue queue.
+// queuedIssues is the Desk's issue queue: each issue with its owner, the
+// signal that queued it, who made it and when, its threads and the PRs
+// that fix it; a read that is not complete; and the signals that do not
+// count.
 func (a *App) queuedIssues(cx *core.Scope) core.Node {
 	return derive(a, cx, func() queuedIssueView {
 		var x queuedIssueView
@@ -291,13 +297,44 @@ func (a *App) queuedIssues(cx *core.Scope) core.Node {
 		}
 		q := v.Issues
 		x.Off, x.OK, x.Err = q.Off, q.OK, q.Error
+		if len(q.Incomplete) > 0 {
+			x.Incomplete = "queue read incomplete: " + strings.Join(q.Incomplete, ", ")
+		}
+		now := a.serverNow()
 		for _, it := range q.Items {
-			owners := it.Owners
-			if len(owners) == 0 && it.Agent != "" {
-				owners = []string{it.Agent}
+			owner := "no owner"
+			switch {
+			case it.Agent != "" && len(it.Owners) > 1:
+				owner = fmt.Sprintf("%s (owned by %d agents)", a.agentName(it.Agent), len(it.Owners))
+			case it.Agent != "":
+				owner = a.agentName(it.Agent)
+			case len(it.Owners) > 0:
+				owner = strings.Join(it.Owners, ", ")
+			}
+			signal := strings.Join(it.Names, ", ")
+			if signal == "" {
+				signal = it.Signal
+			}
+			who := []string{owner}
+			if len(it.Threads) == 0 {
+				who = append(who, "not started")
+			}
+			if signal != "" {
+				who = append(who, signal)
+			}
+			by := it.By
+			if it.At != 0 {
+				when := ago(now, it.At.Time()) + " ago"
+				if when == "now ago" {
+					when = "just now"
+				}
+				by = strings.Trim(by+", "+when, ", ")
+			}
+			if by != "" {
+				who = append(who, by)
 			}
 			item := queuedIssue{Ref: it.Ref, Head: it.Ref + " · " + it.Title, URL: it.URL, Urgent: it.Urgent, Unverified: it.Unverified,
-				Who: strings.Join(owners, ", ") + " · " + strings.Join(it.Names, ", ") + " · " + it.By}
+				Parts: it.Parts, Who: strings.Join(who, " · ")}
 			if len(it.FixedBy) > 0 {
 				item.Fixed = "Fixed by " + strings.Join(it.FixedBy, ", ")
 			}
@@ -305,6 +342,13 @@ func (a *App) queuedIssues(cx *core.Scope) core.Node {
 				item.Threads = append(item.Threads, threadTarget{ID: th.ID, Label: th.ID + " · " + th.Word})
 			}
 			x.Items = append(x.Items, item)
+		}
+		for _, ig := range q.Ignored {
+			line := ig.Ref + " · " + ig.Signal + " by " + firstNonEmpty(ig.Actor, "unknown")
+			if ig.At != 0 {
+				line += " · " + clock(ig.At.Time())
+			}
+			x.Ignored = append(x.Ignored, line)
 		}
 		return x
 	}, func(cx *core.Scope, x queuedIssueView) core.Node {
@@ -314,14 +358,20 @@ func (a *App) queuedIssues(cx *core.Scope) core.Node {
 		} else if !x.OK {
 			out = append(out, failed("Issue queue", x.Err, a.on(a.loadDesk)))
 		}
+		if x.Incomplete != "" {
+			out = append(out, workspaceui.Banner{Tone: workspaceui.Warning, Icon: lucide.TriangleAlert, Text: x.Incomplete})
+		}
 		for _, it := range x.Items {
 			item := []core.Node{strong(it.Head)}
 			var marks []core.Node
 			if it.Urgent {
 				marks = append(marks, pill("urgent", workspaceui.Warning))
 			}
+			if it.Parts > 0 {
+				marks = append(marks, pill(plural(it.Parts, "part merged", "parts merged"), workspaceui.Success))
+			}
 			if it.Unverified {
-				marks = append(marks, pill("unverified", workspaceui.Warning))
+				marks = append(marks, ui.Tooltip{Text: "The last read could not prove it: it stays until a read does.", Trigger: pill("unverified", workspaceui.Warning)})
 			}
 			if len(marks) > 0 {
 				item = append(item, wrapRow(marks...))
@@ -342,6 +392,16 @@ func (a *App) queuedIssues(cx *core.Scope) core.Node {
 				item = append(item, wrapRow(actions...))
 			}
 			out = append(out, core.View{TestID: "issue-" + it.Ref, Style: core.Style{Gap: workspaceui.SpaceXS}, Children: item})
+		}
+		if len(x.Ignored) > 0 {
+			ignored := []core.Node{strong("Not counted")}
+			for _, line := range x.Ignored {
+				ignored = append(ignored, muted(cx, line))
+			}
+			out = append(out, core.View{TestID: "issues-ignored", Style: core.Style{Gap: workspaceui.SpaceXS}, Children: ignored})
+		}
+		if len(x.Items) == 0 && len(x.Ignored) == 0 && x.OK && !x.Off {
+			out = append(out, muted(cx, "No issue waits in the queue."))
 		}
 		if len(out) == 0 {
 			return muted(cx, "No issue waits in the queue.")

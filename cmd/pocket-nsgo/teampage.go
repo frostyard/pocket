@@ -352,7 +352,7 @@ func (a *App) teamPane(cx *core.Scope) core.Node {
 	return ui.ScrollView{Style: ui.FillRest, Children: []core.Node{
 		core.View{Style: core.Style{AlignItems: core.AlignCenter, Padding: core.All(workspaceui.SpaceXL)}, Children: []core.Node{
 			core.View{TestID: "team", Style: core.Style{MaxWidth: core.Pt(teamWidth), Width: core.Pct(100), Gap: workspaceui.SpaceL}, Children: []core.Node{
-				head, problem, waiting, roster,
+				head, a.supervisorDoor(cx, "", false), problem, waiting, roster,
 			}},
 		}},
 	}}
@@ -635,4 +635,70 @@ func (a *App) agentLessons(cx *core.Scope, id string) core.Node {
 		}
 	})
 	return core.View{TestID: "agent-lessons-" + id, Style: core.Style{Gap: workspaceui.SpaceM}, Children: []core.Node{list, field}}
+}
+
+// supervisorDoorView is what the way to the supervisor's session shows.
+type supervisorDoorView struct {
+	Found, Archived bool
+	Name, Line      string
+}
+
+// supervisorArchived says that the supervisor's session is archived, as
+// the team's web page does.
+func supervisorArchived(sup *pocket.Supervisor) string {
+	return fmt.Sprintf("%s's session \"%s\" is archived.", firstNonEmpty(sup.Name, "The supervisor"), sup.Title)
+}
+
+// openSupervisor opens the supervisor's session. An archived one asks
+// first; with none bound, it says why and opens nothing.
+func (a *App) openSupervisor() {
+	sup := a.team.supervisor
+	if sup == nil || !sup.Found {
+		text := "No supervisor session is bound to the desk. Nothing was opened."
+		if sup != nil && sup.Text != "" {
+			text = sup.Text
+		}
+		a.ask(&question{title: "No supervisor session", body: text})
+		return
+	}
+	id := sup.ConversationID
+	if !sup.Archived {
+		a.open(id)
+		return
+	}
+	a.ask(&question{title: "The supervisor's session is archived", body: supervisorArchived(sup) + " No live session is bound to the Desk. Open the archived one?",
+		action: "Open archived session", variant: ui.ButtonPrimary, fn: func() { a.open(id) }})
+}
+
+// supervisorDoor is the way to the supervisor's session, with a warning
+// when it is archived. On an agent's page (agent set), it shows only for
+// the supervisor; archivedOnly shows it only while the session is archived.
+func (a *App) supervisorDoor(cx *core.Scope, agent string, archivedOnly bool) core.Node {
+	return derive(a, cx, func() supervisorDoorView {
+		sup := a.team.supervisor
+		if sup == nil || !sup.Found || (archivedOnly && !sup.Archived) {
+			return supervisorDoorView{}
+		}
+		if agent != "" {
+			if p := a.team.agent(agent); p == nil || p.Role != "supervisor" {
+				return supervisorDoorView{}
+			}
+		}
+		v := supervisorDoorView{Found: true, Archived: sup.Archived, Name: firstNonEmpty(sup.Name, "the supervisor")}
+		if sup.Archived {
+			v.Line = supervisorArchived(sup)
+		}
+		return v
+	}, func(cx *core.Scope, v supervisorDoorView) core.Node {
+		if !v.Found {
+			return nil
+		}
+		open := ui.Button{Text: "Open " + v.Name + "'s session", Variant: ui.ButtonSecondary, TestID: "supervisor-open", OnPress: a.on(a.openSupervisor)}
+		if !v.Archived {
+			return core.View{Style: core.Style{AlignItems: core.AlignStart}, Children: []core.Node{open}}
+		}
+		return core.View{TestID: "supervisor-archived", Style: core.Style{Gap: workspaceui.SpaceS, AlignItems: core.AlignStart}, Children: []core.Node{
+			workspaceui.Banner{Tone: workspaceui.Warning, Icon: lucide.TriangleAlert, Text: v.Line}, open,
+		}}
+	})
 }

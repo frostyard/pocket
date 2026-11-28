@@ -563,6 +563,7 @@ func (a *App) agentPane(cx *core.Scope, id string) core.Node {
 			core.View{Style: core.Style{AlignItems: core.AlignCenter, Padding: core.All(workspaceui.SpaceXL)}, Children: []core.Node{
 				core.View{Style: core.Style{MaxWidth: core.Pt(agentPageWidth), Width: core.Pct(100), Gap: workspaceui.SpaceL}, Children: []core.Node{
 					a.agentHead(cx, id),
+					a.supervisorDoor(cx, id, false),
 					a.agentTaskCard(cx, id),
 					a.agentSessions(cx, id),
 					a.agentLessons(cx, id),

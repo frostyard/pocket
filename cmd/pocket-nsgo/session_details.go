@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/frostyard/frostui/workspaceui"
 	"github.com/nsgo-dev/nsgo/core"
@@ -20,6 +21,8 @@ type sessionDetails struct {
 	identityLoading, identityDirty, identityBusy bool
 	goal                                         *pocket.ShiftGoal
 	goalLoading, goalDirty                       bool
+	// cardOpen says the shift's status card is unfolded.
+	cardOpen bool
 }
 
 func (a *App) detailsForSession() *sessionDetails {
@@ -193,9 +196,61 @@ func (a *App) shiftGoalSection(cx *core.Scope) core.Node {
 		}
 		g := v.G
 		rows := []fact{{Key: "State", Value: g.Status}, {Key: "Round", Value: fmt.Sprintf("%d of %d", g.Round, g.MaxRounds)},
-			{Key: "Until", Value: g.DeadlineLabel}, {Key: "Start", Value: g.StartLabel}, {Key: "Worker", Value: g.Worker},
-			{Key: "Check", Value: g.Check}, {Key: "Stopped", Value: g.ReasonWord}}
-		return workspaceui.InspectorGroup("Shift", strong(g.Objective), body("Stop when: "+g.Stop), factRows(rows),
-			muted(cx, "Use /team-shift status, stop or resume in the composer."))
+			{Key: "Until", Value: shiftTime(g.DeadlineLabel, g.Deadline)}, {Key: "Start", Value: shiftTime(g.StartLabel, g.Start)},
+			{Key: "Waits", Value: shiftWaits(g)}, {Key: "Worker", Value: g.Worker},
+			{Key: "Check", Value: g.Check}, {Key: "Stopped", Value: shiftStopped(g)}}
+		kids := []core.Node{strong(g.Objective)}
+		if g.Standing != "" {
+			kids = append(kids, muted(cx, g.Standing))
+		}
+		kids = append(kids, body("Stop when: "+g.Stop), factRows(rows))
+		if g.Card != "" {
+			card := g.Card
+			kids = append(kids, ui.Collapsible{Variant: ui.CollapsibleArrowLeft, Text: "Status card", TestID: "shift-card",
+				Open: follow(a, func() bool { return a.details != nil && a.details.cardOpen }),
+				OnOpenChange: func(open bool) {
+					if a.details != nil {
+						a.details.cardOpen = open
+					}
+					a.changed()
+				},
+				Content: core.Text{Content: card, Style: ui.TypeCode, Selectable: core.SelectableOn}})
+		}
+		kids = append(kids, muted(cx, "Use /team-shift status, stop or resume in the composer."))
+		return workspaceui.InspectorGroup("Shift", kids...)
 	})
+}
+
+// shiftTime is a shift's time as the server says it, else as Pocket
+// does from its exact time; empty with neither.
+func shiftTime(label string, at *pocket.Millis) string {
+	if label != "" || at == nil || *at == 0 {
+		return label
+	}
+	return clock(at.Time())
+}
+
+// shiftWaits says why a shift's start waits, in words.
+func shiftWaits(g pocket.ShiftGoal) string {
+	switch {
+	case g.StartWhy == "deepseek-peak":
+		return "for DeepSeek's off-peak hours"
+	case g.StartWhy != "":
+		return g.StartWhy
+	case g.Waiting && g.StartLabel != "":
+		return "until " + g.StartLabel
+	}
+	return ""
+}
+
+// shiftStopped says why a shift stopped: its word, and its code when the
+// word does not say it.
+func shiftStopped(g pocket.ShiftGoal) string {
+	switch {
+	case g.ReasonWord != "" && g.Reason != "" && !strings.EqualFold(g.ReasonWord, g.Reason):
+		return g.ReasonWord + " (" + g.Reason + ")"
+	case g.ReasonWord != "":
+		return g.ReasonWord
+	}
+	return g.Reason
 }
