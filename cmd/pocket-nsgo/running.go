@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/frostyard/pocket/internal/pocket"
+	"github.com/frostyard/frostui/workspaceui"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/ui"
+
+	"github.com/frostyard/pocket/internal/pocket"
 )
 
 type runningState struct {
@@ -102,6 +105,100 @@ func scheduleSummary(s pocket.Schedule) string {
 	return text
 }
 
-// The views of this file that are not drawn on NSGo yet (the port's plan).
+// runningLine is a row of Running now: a task or a scheduled message.
+type runningLine struct {
+	Schedule                  bool
+	Session                   int
+	Task                      pocket.RunningTask
+	Title, Label, Status      string
+	Stoppable                 bool
+	Key, OpenLabel, StopLabel string
+}
 
-func (a *App) runningSection(cx *core.Scope) core.Node { return nil }
+// runningSection is Running now, on In motion: the tasks at work across
+// the sessions, each with Open and, for those that stop, Stop; and the
+// scheduled messages waiting.
+func (a *App) runningSection(cx *core.Scope) core.Node {
+	type board struct {
+		On, Loading, Data, Steer bool
+		Err                      string
+		Lines                    []runningLine
+	}
+	return derive(a, cx, func() board {
+		s := a.running
+		if s == nil {
+			return board{}
+		}
+		b := board{On: true, Loading: s.loading, Data: s.data != nil, Err: s.err, Steer: a.canSteer()}
+		if s.data == nil {
+			return b
+		}
+		for _, session := range s.data.Sessions {
+			for _, task := range session.Tasks {
+				if task.Kind == "pocket.schedule" {
+					continue
+				}
+				label := task.Label
+				if task.Subagent != "" {
+					label = task.Subagent + ": " + label
+				}
+				status := task.Status
+				if task.Since > 0 {
+					status += " · since " + clock(task.Since.Time())
+				}
+				if task.Stalled > 0 {
+					status += " · stalled since " + clock(task.Stalled.Time())
+				}
+				b.Lines = append(b.Lines, runningLine{Session: task.ConversationID, Task: task, Title: session.Title, Label: label, Status: status,
+					Stoppable: task.Stoppable(), Key: fmt.Sprintf("%d:%d", task.ConversationID, task.ID),
+					OpenLabel: fmt.Sprintf("Open running session %d", task.ConversationID),
+					StopLabel: fmt.Sprintf("Stop task %d in session %d", task.ID, task.ConversationID)})
+			}
+		}
+		for _, schedule := range s.data.Schedules {
+			b.Lines = append(b.Lines, runningLine{Schedule: true, Session: schedule.Session, Title: schedule.SessionTitle, Label: schedule.Text,
+				Status: scheduleSummary(schedule), Key: fmt.Sprintf("schedule:%d:%s", schedule.Session, schedule.ID)})
+		}
+		return b
+	}, func(cx *core.Scope, b board) core.Node {
+		children := []core.Node{core.Text{Content: "Running now", Style: ui.TypeHeading, Role: core.RoleHeader}}
+		if !b.On {
+			return core.View{TestID: "running-now", Style: core.Style{Gap: workspaceui.SpaceS}, Children: children}
+		}
+		if b.Err != "" {
+			children = append(children, failed("Reading running work", b.Err, nil))
+		}
+		switch {
+		case !b.Data && b.Loading:
+			children = append(children, row(ui.Spinner{Size: markSize, Label: "Reading running work"}, muted(cx, "Reading running work…")))
+		case b.Data && len(b.Lines) == 0:
+			children = append(children, muted(cx, "No running tasks or scheduled messages."))
+		}
+		for _, l := range b.Lines {
+			children = append(children, a.runningRow(cx, l, b.Steer))
+		}
+		return core.View{TestID: "running-now", Style: core.Style{Gap: workspaceui.SpaceS}, Children: children}
+	})
+}
+
+// runningRow is a task at work or a scheduled message, and what can be
+// done to it.
+func (a *App) runningRow(cx *core.Scope, l runningLine, steer bool) core.Node {
+	session := l.Session
+	text := core.View{Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0)}, Children: []core.Node{
+		strong(l.Title), body(l.Label), muted(cx, l.Status),
+	}}
+	children := []core.Node{text}
+	if l.Schedule {
+		children = append(children, button("Open schedule", a.on(func() { a.open(session) })))
+	} else {
+		children = append(children, ui.Button{Text: "Open", Label: l.OpenLabel, Variant: ui.ButtonSecondary, OnPress: a.on(func() { a.open(session) })})
+		if l.Stoppable && steer {
+			task := l.Task
+			children = append(children, ui.Button{Text: "Stop", Label: l.StopLabel, Variant: ui.ButtonSecondary,
+				Disabled: follow(a, func() bool { return a.running == nil || a.running.busy }),
+				OnPress:  a.on(func() { a.stopRunning(task) })})
+		}
+	}
+	return core.View{TestID: "running-" + l.Key, Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceM}, Children: children}
+}

@@ -2,9 +2,14 @@ package main
 
 import (
 	"context"
+	"fmt"
+
+	"github.com/frostyard/frostui/workspaceui"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/icons/lucide"
+	"github.com/nsgo-dev/nsgo/ui"
 
 	"github.com/frostyard/pocket/internal/pocket"
-	"github.com/nsgo-dev/nsgo/core"
 )
 
 // sessionDetails belongs to one visit to a session. Replacing its pointer also
@@ -114,8 +119,83 @@ func (a *App) setSessionIdentity(agent string, pin bool) {
 	})
 }
 
-// The views of this file that are not drawn on NSGo yet (the port's plan).
+// sessionIdentity is the named agent the session runs as, on a team: a
+// menu that chooses one or none, and while the session's folder chose it,
+// the way to keep it.
+func (a *App) sessionIdentity(cx *core.Scope) core.Node {
+	type choice struct{ ID, Name string }
+	type identity struct {
+		On, Disabled, Implicit, Busy bool
+		Name, Agent                  string
+		Agents                       []choice
+	}
+	return derive(a, cx, func() identity {
+		if !a.team.on {
+			return identity{}
+		}
+		s := a.details
+		v := identity{On: true, Name: "Choose an agent", Disabled: s == nil || s.identityLoading || s.identityBusy}
+		if s != nil && s.identity != nil {
+			v.Name = "No named agent"
+			if p := s.identity.Identity; p != nil {
+				v.Name, v.Agent = p.Name, p.ID
+			}
+			v.Implicit, v.Busy = s.identity.Implicit, s.identityBusy
+		}
+		for _, p := range a.team.agents {
+			v.Agents = append(v.Agents, choice{p.ID, p.Name})
+		}
+		return v
+	}, func(cx *core.Scope, v identity) core.Node {
+		if !v.On {
+			return nil
+		}
+		trigger := ui.Button{Text: v.Name, Icon: lucide.Bot, Variant: ui.ButtonSecondary, Label: "Session identity"}
+		var menu core.Node
+		if v.Disabled {
+			trigger.Disabled = func() bool { return true }
+			menu = trigger
+		} else {
+			items := []core.Node{ui.MenuItem{Text: "No named agent", Checked: func() bool { return v.Agent == "" },
+				OnSelect: a.on(func() { a.setSessionIdentity("", false) })}}
+			for _, p := range v.Agents {
+				items = append(items, ui.MenuItem{Text: p.Name, Checked: func() bool { return v.Agent == p.ID },
+					OnSelect: a.on(func() { a.setSessionIdentity(p.ID, false) })})
+			}
+			menu = ui.Menu{Label: "Session identity", TestID: "session-identity", Trigger: trigger, Children: items}
+		}
+		children := []core.Node{menu}
+		if v.Implicit && v.Agent != "" {
+			agent := v.Agent
+			children = append(children, caption("From this session's folder"),
+				ui.Tooltip{Text: "Keep this agent if the session moves to another folder", Trigger: ui.Button{Text: "Keep this identity", Variant: ui.ButtonSecondary,
+					Disabled: func() bool { return v.Busy }, OnPress: a.on(func() { a.setSessionIdentity(agent, true) })}})
+		}
+		return core.View{TestID: "inspector-identity", Style: core.Style{Gap: workspaceui.SpaceS, AlignItems: core.AlignStart}, Children: children}
+	})
+}
 
-func (a *App) sessionIdentity(cx *core.Scope) core.Node { return nil }
-
-func (a *App) shiftGoalSection(cx *core.Scope) core.Node { return nil }
+// shiftGoalSection is the session's night-shift goal: what it works
+// toward, when it stops, its state and rounds, and how to steer it.
+func (a *App) shiftGoalSection(cx *core.Scope) core.Node {
+	type goal struct {
+		Has bool
+		G   pocket.ShiftGoal
+	}
+	return derive(a, cx, func() goal {
+		if s := a.details; s != nil && s.goal != nil {
+			return goal{true, *s.goal}
+		}
+		return goal{}
+	}, func(cx *core.Scope, v goal) core.Node {
+		if !v.Has {
+			return nil
+		}
+		g := v.G
+		rows := []fact{{Key: "State", Value: g.Status}, {Key: "Round", Value: fmt.Sprintf("%d of %d", g.Round, g.MaxRounds)},
+			{Key: "Until", Value: g.DeadlineLabel}, {Key: "Start", Value: g.StartLabel}, {Key: "Worker", Value: g.Worker},
+			{Key: "Check", Value: g.Check}, {Key: "Stopped", Value: g.ReasonWord}}
+		return workspaceui.InspectorGroup("Shift", strong(g.Objective), body("Stop when: "+g.Stop), factRows(rows),
+			muted(cx, "Use /team-shift status, stop or resume in the composer."))
+	})
+}

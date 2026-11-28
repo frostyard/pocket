@@ -188,3 +188,7 @@ func (a *App) agentAvatar(cx *core.Scope, id string, size core.Points) core.Node
 func (a *App) lessonCard(cx *core.Scope, agent string, l *pocket.Lesson, showAgent bool) core.Node {
 	return nil
 }
+
+// agentLessons is the Lessons section of an agent's page (the agent page
+// draws it; teampage.go's port fills it in).
+func (a *App) agentLessons(cx *core.Scope, id string) core.Node { return nil }
