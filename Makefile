@@ -54,8 +54,12 @@ APP_FILES = Pocket libghostty-vt.so THIRD_PARTY_NOTICES.txt
 # Unsetting DISPLAY and WAYLAND_DISPLAY proves it on a desktop too.
 HEADLESS = env -u DISPLAY -u WAYLAND_DISPLAY
 
+# The Go files gofmt checks: all but those NSGo's tools generate in .nsgo
+# folders, and the worktrees of agents.
+GO_FILES = find . \( -name .nsgo -o -name .git -o -name .claude -o -name build \) -prune -o -name '*.go' -print
+
 fmt:
-	gofmt -s -w .
+	$(GO_FILES) | xargs gofmt -s -w
 
 tidy:
 	$(GOCMD) mod tidy
@@ -130,7 +134,7 @@ verify-static:
 	CGO_ENABLED=$(CGO_ENABLED) $(GOCMD) vet ./...
 	cd $(NSGO_DIR) && CGO_ENABLED=$(CGO_ENABLED) $(GOCMD) vet ./...
 	@echo "==> verify: gofmt"
-	test -z "$$(gofmt -s -l .)"
+	test -z "$$($(GO_FILES) | xargs gofmt -s -l)"
 	@echo "==> verify: lint"
 	$(MAKE) --no-print-directory lint
 	@echo "==> verify: template, docs index, risk paths, corrections, vendored copies"
