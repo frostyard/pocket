@@ -113,9 +113,10 @@ revokes no bearer token, and Pocket deletes the artifact view's cookie itself.
 The client's routes of the first group exist in `internal/pocket/owner.go`,
 with protocol tests; their views are not built yet.
 
-**Left out unless the owner asks:** the collaboration of several people (chat,
-reactions, pins, shared notes, turns, typing, presence), people and invites,
-and driving Pi's browser (Pocket watches it read-only by design).
+**Dropped (the owner, 2026-11-28):** the collaboration of several people
+(chat, reactions, pins, shared notes, turns, typing, presence) and people and
+invites. **Left out unless the owner asks:** driving Pi's browser (Pocket
+watches it read-only by design).
 
 - **Done when:** the first group is built and checked against a real server,
   and the owner has said which of the second group to build.
@@ -129,9 +130,9 @@ and driving Pi's browser (Pocket watches it read-only by design).
 
 ## Phase 5 — MyGo is removed (M)
 
-- On the owner's word: a new ADR supersedes ADR-0004's choice of MyGo and
+- Once Phase 2 is done: a new ADR supersedes ADR-0004's choice of MyGo and
   frostui; `internal/app`, `cmd/pocket`, `mygo.json` and what names them go,
-  with Arrakis.
+  with Arrakis, which the owner does not want (2026-11-28).
 - **Done when:** the root `go.mod` names neither MyGo nor frostui's root
   module.
 
