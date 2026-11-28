@@ -59,6 +59,10 @@ func platformOptions(cx *core.Scope) (Options, error) {
 		SaveFile:  saveFile(cx),
 		Raise:     func() {},
 	}
+	// Artifacts' pages show in a web view where the system has one.
+	if core.Untracked(cx, cx.Env().HasWebView) {
+		opts.Web = newNSGoWeb(cx)
+	}
 	if os.Getenv("POCKET_NO_KEYRING") == "" {
 		auth := newGitHubAuth(ring)
 		opts.GitHubAuth = auth
