@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -35,6 +36,9 @@ type desk struct {
 	completed                         []pocket.CompletedPlan
 	completedLoading, completedLoaded bool
 	completedErr                      string
+	// resolved holds, by supervisor, the threads it was last asked to
+	// resolve (their ids, joined): the same threads are never asked again.
+	resolved map[int]string
 
 	dash                         *pocket.Dashboard
 	dashDays                     int
@@ -113,6 +117,7 @@ func (a *App) loadDesk() {
 					a.stampDeskSeen()
 				}
 				a.githubDeskRead()
+				a.resolveThreads(view)
 			}
 		}
 		if a.desk.dirty {
@@ -120,6 +125,44 @@ func (a *App) loadDesk() {
 			a.loadDesk()
 		}
 	})
+}
+
+// resolveThreads asks the Desk to fill in the sessions of the threads it
+// knows only by address (seeded and found threads), once for each
+// supervisor that holds such open threads, as the web page does on load.
+// A supervisor is asked again only when the threads to resolve change, so
+// a thread that cannot be resolved costs one request, not a loop. The
+// Desk is read again when one resolved.
+func (a *App) resolveThreads(v *pocket.DeskView) {
+	pending := map[int][]string{}
+	for _, t := range v.Threads {
+		if t.HasAddress && !t.HasSession && t.Supervisor != 0 && t.State != "closed" {
+			pending[t.Supervisor] = append(pending[t.Supervisor], t.ID)
+		}
+	}
+	if a.desk.resolved == nil {
+		a.desk.resolved = map[int]string{}
+	}
+	for _, sup := range slices.Sorted(maps.Keys(pending)) {
+		ids := pending[sup]
+		slices.Sort(ids)
+		key := strings.Join(ids, ",")
+		if a.desk.resolved[sup] == key {
+			continue
+		}
+		a.desk.resolved[sup] = key
+		var n int
+		a.request(fmt.Sprintf("Resolving the threads of supervisor %d", sup), func(ctx context.Context, c *pocket.Client) error {
+			var err error
+			n, err = c.DeskResolve(ctx, sup)
+			return err
+		}, func(err error) {
+			// A supervisor that cannot be resolved now keeps its addresses.
+			if err == nil && n > 0 {
+				a.loadDesk()
+			}
+		})
+	}
 }
 
 // deskChanged follows the Desk's "changed" signal.

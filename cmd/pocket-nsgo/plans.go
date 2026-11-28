@@ -384,6 +384,7 @@ func (a *App) planStatus(cx *core.Scope, s *planPage) core.Node {
 // planHeadShape is what the page's head shows of the plan.
 type planHeadShape struct {
 	title, caption, waiting, preamble string
+	approval, revising                string
 	steps                             [][3]string // label, state, detail
 	session                           int
 	rev, state, approveOff            string
@@ -401,8 +402,18 @@ func (a *App) planHead(cx *core.Scope, s *planPage) core.Node {
 		h := planHeadShape{title: p.ID + " · " + p.Title, caption: p.State + " · " + a.agentName(p.Lead) + " · revision " + p.Rev,
 			waiting: strings.Join(p.Waiting, " · "), preamble: p.Preamble, session: p.Session, rev: p.Rev, state: p.State,
 			approveOff: p.ApproveOff, canApprove: p.CanApprove, canRevise: p.CanRevise}
+		if ap := p.Approval; ap != nil {
+			h.approval = fmt.Sprintf("Approved revision %s (graph v%d) by %s · %s", shortRev(ap.Rev), ap.Graph, a.agentName(ap.By), clock(ap.At.Time()))
+		}
+		if r := p.Revising; r != nil {
+			h.revising = revisingLine(a.agentName(r.By), r.Why, r.Tasks)
+		}
 		for _, step := range p.Progress.Steps {
-			h.steps = append(h.steps, [3]string{step.Label, step.State, step.Detail})
+			detail := step.Detail
+			if step.At != 0 {
+				detail = strings.Trim(detail+" · "+clock(step.At.Time()), " ·")
+			}
+			h.steps = append(h.steps, [3]string{step.Label, step.State, detail})
 		}
 		if p.Graph != nil {
 			h.hasGraph, h.graph = true, p.Graph.Version
@@ -425,6 +436,12 @@ func (a *App) planHead(cx *core.Scope, s *planPage) core.Node {
 			core.Text{Content: h.title, Style: ui.TypeHeading, Role: core.RoleHeader},
 			caption(h.caption),
 			wrapRow(steps...),
+		}
+		if h.approval != "" {
+			nodes = append(nodes, caption(h.approval))
+		}
+		if h.revising != "" {
+			nodes = append(nodes, workspaceui.Banner{Tone: workspaceui.Warning, Icon: lucide.TriangleAlert, Text: h.revising})
 		}
 		if h.waiting != "" {
 			nodes = append(nodes, muted(cx, "Waiting: "+h.waiting))
@@ -526,6 +543,7 @@ func (a *App) planSection(cx *core.Scope, s *planPage, shape planSectionShape) c
 // planAskView is what an ask shows of itself apart from its fields.
 type planAskView struct {
 	text, answer, why, resolved string
+	history                     string
 	findings                    []string
 	reopen                      bool
 }
@@ -539,7 +557,7 @@ func (a *App) planAsk(cx *core.Scope, s *planPage, k planAskShape) core.Node {
 		if a.plan != s || ask == nil {
 			return planAskView{}
 		}
-		v := planAskView{text: ask.ID + " · " + ask.Text}
+		v := planAskView{text: ask.ID + " · " + ask.Text, history: historyLine(ask.History)}
 		if !ask.Open {
 			if ask.Answer != nil {
 				v.answer = ask.Answer.Words + " · " + ask.Answer.By
@@ -554,6 +572,9 @@ func (a *App) planAsk(cx *core.Scope, s *planPage, k planAskShape) core.Node {
 		return v
 	}, func(cx *core.Scope, v planAskView) core.Node {
 		nodes := []core.Node{strong(v.text)}
+		if v.history != "" {
+			nodes = append(nodes, muted(cx, v.history))
+		}
 		if v.answer != "" {
 			nodes = append(nodes, body(v.answer))
 		}
@@ -693,9 +714,41 @@ func (a *App) planAnswer(cx *core.Scope, s *planPage, k planAskShape) core.Node 
 
 // planExtrasView is what the page shows after its sections.
 type planExtrasView struct {
+	id       string
+	changes  []planChangeView
+	verify   planVerifyView
 	graphs   []planGraphView
-	consults [][4]string // id, head, question, "1" when it can stop
+	consults []planConsultView
 	findings [][3]string // id, head, summary
+}
+
+// planChangeView is a section changed since the last approval: its
+// heading and how, its diff lines (op, text), and whether it was cut.
+type planChangeView struct {
+	head  string
+	lines [][2]string
+	cut   bool
+}
+
+// planVerifyView is the whole-plan check: its heading with the failed
+// rounds' budget, and its rounds, oldest first.
+type planVerifyView struct {
+	has    bool
+	title  string
+	rounds []planRoundView
+}
+
+// planRoundView is a round of the whole-plan check and its tasks' lines.
+type planRoundView struct {
+	line  string
+	tasks []string
+}
+
+// planConsultView is a consult: its line, its question, its finding and
+// whether it can stop.
+type planConsultView struct {
+	id, head, question, finding string
+	stop                        bool
 }
 
 type planGraphView struct {
@@ -706,16 +759,51 @@ type planGraphView struct {
 type planTaskView struct {
 	head, meta string
 	acceptance []string
+	attempts   []planAttemptView
 }
 
-// planExtras are the task graph, the approved graph when it differs, the
-// consults and the findings.
+// planAttemptView is a delivery of a task: its thread, its line, and the
+// evidence of a no-change end.
+type planAttemptView struct {
+	thread, line, evidence string
+}
+
+// planExtras are the changes since the last approval, the whole-plan
+// check, the task graph, the approved graph when it differs, the consults
+// and the findings.
 func (a *App) planExtras(cx *core.Scope, s *planPage) core.Node {
 	return derive(a, cx, func() planExtrasView {
 		p := s.view
 		var v planExtrasView
 		if a.plan != s || p == nil {
 			return v
+		}
+		v.id = p.ID
+		for _, c := range p.Changes {
+			change := planChangeView{head: c.Heading + " · " + c.How, cut: c.Cut}
+			for _, l := range c.Lines {
+				change.lines = append(change.lines, [2]string{l.Op, l.Text})
+			}
+			v.changes = append(v.changes, change)
+		}
+		if vr := p.Verification; vr != nil {
+			v.verify = planVerifyView{has: true, title: fmt.Sprintf("Whole-plan check (%d of %d failed rounds)", p.Budget.Failed, p.Budget.Max)}
+			for _, r := range vr.Rounds {
+				var failed, tasks []string
+				for _, t := range r.Tasks {
+					word := "passed"
+					if !t.Pass {
+						word = "failed"
+						failed = append(failed, t.Task)
+					}
+					tasks = append(tasks, t.Task+" "+word+": "+t.Evidence)
+				}
+				line := roundLine(r.Pass, a.agentName(r.Reviewer), failed)
+				if r.At != 0 {
+					line += " · " + clock(r.At.Time())
+				}
+				v.verify.rounds = append(v.verify.rounds, planRoundView{line: line, tasks: tasks})
+			}
 		}
 		if p.Graph != nil {
 			v.graphs = append(v.graphs, a.planGraph(p.Graph, "Task graph"))
@@ -724,11 +812,18 @@ func (a *App) planExtras(cx *core.Scope, s *planPage) core.Node {
 			v.graphs = append(v.graphs, a.planGraph(p.ApprovedGraph, "Approved graph"))
 		}
 		for _, c := range p.Consults {
-			stop := ""
-			if c.CanStop {
-				stop = "1"
+			end, by := "", ""
+			if c.End != nil {
+				end, by = firstNonEmpty(c.End.Why, "unknown"), c.End.By
 			}
-			v.consults = append(v.consults, [4]string{c.ID, a.agentName(c.Agent) + " · " + c.State, c.Question, stop})
+			consult := planConsultView{id: c.ID, head: consultLine(c.ID, a.agentName(c.Agent), c.State, c.Ask, c.Age, c.Finding, end, by),
+				question: c.Question, stop: c.CanStop}
+			for _, f := range p.Findings {
+				if c.Finding != "" && f.ID == c.Finding {
+					consult.finding = f.Stance + ": " + f.Summary
+				}
+			}
+			v.consults = append(v.consults, consult)
 		}
 		for _, f := range p.Findings {
 			v.findings = append(v.findings, [3]string{f.ID, a.agentName(f.Agent) + " · " + f.Stance, f.Summary})
@@ -736,12 +831,43 @@ func (a *App) planExtras(cx *core.Scope, s *planPage) core.Node {
 		return v
 	}, func(cx *core.Scope, v planExtrasView) core.Node {
 		var nodes []core.Node
+		if len(v.changes) > 0 {
+			changes := v.changes
+			nodes = append(nodes, a.deskFold(cx, "plan-changes-"+v.id, lucide.FileDiff, "Changes since the last approval", fmt.Sprint(len(changes)), nil,
+				func(cx *core.Scope) core.Node { return planChanges(cx, changes) }))
+		}
+		if v.verify.has {
+			verify := v.verify
+			nodes = append(nodes, a.deskFold(cx, "plan-verify-"+v.id, lucide.ListChecks, verify.title, plural(len(verify.rounds), "round", "rounds"), nil,
+				func(cx *core.Scope) core.Node {
+					var rounds []core.Node
+					for _, r := range verify.rounds {
+						lines := []core.Node{body(r.line)}
+						for _, t := range r.tasks {
+							lines = append(lines, muted(cx, t))
+						}
+						rounds = append(rounds, core.View{Style: core.Style{Gap: workspaceui.SpaceXS}, Children: lines})
+					}
+					if len(rounds) == 0 {
+						return muted(cx, "No round has run yet.")
+					}
+					return column(rounds...)
+				}))
+		}
 		for _, g := range v.graphs {
 			tasks := []core.Node{core.Text{Content: g.title, Style: ui.TypeTitle, Role: core.RoleHeader}}
 			for _, t := range g.tasks {
 				lines := []core.Node{strong(t.head), caption(t.meta)}
 				for _, line := range t.acceptance {
 					lines = append(lines, body("• "+line))
+				}
+				for _, at := range t.attempts {
+					thread := at.thread
+					lines = append(lines, row(ui.Button{Text: at.line, Label: "Open thread " + thread, Variant: ui.ButtonGhost, Size: ui.SizeSmall,
+						OnPress: a.on(func() { a.openNumberThread(thread) })}))
+					if at.evidence != "" {
+						lines = append(lines, muted(cx, at.evidence))
+					}
 				}
 				tasks = append(tasks, core.View{Style: core.Style{Gap: workspaceui.SpaceXS}, Children: lines})
 			}
@@ -751,9 +877,12 @@ func (a *App) planExtras(cx *core.Scope, s *planPage) core.Node {
 			nodes = append(nodes, core.Text{Content: "Consults", Style: ui.TypeTitle, Role: core.RoleHeader})
 		}
 		for _, c := range v.consults {
-			id := c[0]
-			block := []core.Node{strong(c[1]), body(c[2])}
-			if c[3] != "" {
+			id := c.id
+			block := []core.Node{strong(c.head), body(c.question)}
+			if c.finding != "" {
+				block = append(block, muted(cx, c.finding))
+			}
+			if c.stop {
 				block = append(block, row(ui.Button{Text: "Stop consult", Label: "Stop consult " + id, Variant: ui.ButtonSecondary,
 					Disabled: follow(a, func() bool { return a.planLocked(s) }),
 					OnPress:  a.on(func() { a.planAct("stop:"+id, map[string]any{}) })}))
@@ -770,14 +899,156 @@ func (a *App) planExtras(cx *core.Scope, s *planPage) core.Node {
 	})
 }
 
+// planChanges draws the sections changed since the last approval, each
+// with its line diff: added lines in the up color, removed in danger.
+func planChanges(cx *core.Scope, changes []planChangeView) core.Node {
+	colors := ui.ColorsOf(cx)
+	var out []core.Node
+	for _, c := range changes {
+		lines := make([]core.Node, 0, len(c.lines))
+		for _, l := range c.lines {
+			text := core.Text{Content: l[0] + " " + l[1], Style: ui.TypeCode, Selectable: core.SelectableOn}
+			switch l[0] {
+			case "+":
+				text.StyleFunc = ui.Colored(colors.Up)
+			case "-":
+				text.StyleFunc = ui.Colored(colors.Danger)
+			default:
+				text.StyleFunc = ui.Colored(colors.Muted)
+			}
+			lines = append(lines, text)
+		}
+		block := []core.Node{caption(c.head), core.View{Style: core.Style{Padding: core.All(workspaceui.SpaceS), CornerRadius: ui.RadiusInset},
+			StyleFunc: func() core.Style { return core.Style{Background: colors.Inset()} }, Children: lines}}
+		if c.cut {
+			block = append(block, muted(cx, "The diff is cut at 200 lines."))
+		}
+		out = append(out, core.View{Style: core.Style{Gap: workspaceui.SpaceXS}, Children: block})
+	}
+	return column(out...)
+}
+
 // planGraph is what a task graph shows under its title.
 func (a *App) planGraph(g *pocket.PlanGraph, heading string) planGraphView {
 	v := planGraphView{title: fmt.Sprintf("%s · v%d", heading, g.Version)}
 	for _, t := range g.Tasks {
-		v.tasks = append(v.tasks, planTaskView{head: t.ID + " · " + t.Title + " · " + t.State,
-			meta: a.agentName(t.Agent) + " · " + t.Repo + " · depends on " + strings.Join(t.Deps, ", "), acceptance: t.Acceptance})
+		deps := "no dependencies"
+		if len(t.Deps) > 0 {
+			deps = "depends on " + strings.Join(t.Deps, ", ")
+		}
+		meta := a.agentName(t.Agent) + " · " + t.Repo + " · " + deps
+		if t.After == "closeout" {
+			meta += " · closeout after the merge"
+		}
+		if c := t.Carried; c != nil {
+			carried := "carried"
+			if c.Recheck {
+				carried += " (recheck)"
+			}
+			meta += " · " + carried + ": " + c.Why
+		}
+		task := planTaskView{head: t.ID + " · " + t.Title + " · " + t.State, meta: meta, acceptance: t.Acceptance}
+		for _, at := range t.Attempts {
+			attempt := planAttemptView{thread: at.Thread, line: attemptLine(at)}
+			if at.End != nil && at.End.NoChange != nil {
+				attempt.evidence = at.End.NoChange.Evidence
+			}
+			task.attempts = append(task.attempts, attempt)
+		}
+		v.tasks = append(v.tasks, task)
 	}
 	return v
+}
+
+// shortRev is a revision's first 7 characters, as the Desk shows it.
+func shortRev(rev string) string {
+	if len(rev) > 7 {
+		return rev[:7]
+	}
+	return rev
+}
+
+// revisingLine is a scope change in force, in a line: who, why, and the
+// tasks it stopped.
+func revisingLine(by, why string, tasks []string) string {
+	stopped := strings.Join(tasks, ", ")
+	if stopped == "" {
+		stopped = "none"
+	}
+	return "Under revision (" + by + "): " + why + " · stopped: " + stopped
+}
+
+// historyLine is an ask's earlier answers, oldest first: "Earlier: TPM
+// (Brian) · A file (Brian)"; empty with none.
+func historyLine(history []pocket.PlanAskHistory) string {
+	if len(history) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(history))
+	for _, h := range history {
+		parts = append(parts, h.Answer.Words+" ("+h.Answer.By+")")
+	}
+	return "Earlier: " + strings.Join(parts, " · ")
+}
+
+// attemptLine is a task's delivery in a line: its thread, how it ended,
+// its PRs (with the merged head), and a no-change reason.
+func attemptLine(at pocket.PlanAttempt) string {
+	how := "open"
+	if at.End != nil {
+		how = at.End.How
+	}
+	parts := []string{at.Thread, how}
+	for _, pr := range at.PRs {
+		if pr.Head != "" {
+			parts = append(parts, pr.Ref+" at "+shortRev(pr.Head))
+		} else {
+			parts = append(parts, pr.Ref)
+		}
+	}
+	if at.End != nil && at.End.NoChange != nil {
+		parts = append(parts, "no change: "+at.End.NoChange.Reason)
+	}
+	return strings.Join(parts, " · ")
+}
+
+// roundLine is a whole-plan round in a line: passed or failed, its
+// reviewer, and the tasks that failed.
+func roundLine(pass bool, reviewer string, failed []string) string {
+	line := "failed · " + reviewer
+	if pass {
+		line = "passed · " + reviewer
+	}
+	if len(failed) > 0 {
+		line += " · failed: " + strings.Join(failed, ", ")
+	}
+	return line
+}
+
+// consultLine is a consult in a line: its id and agent, its state, its
+// ask, its age, and its finding or how it ended (end is why: timeout,
+// stopped, plan; empty while it has not ended).
+func consultLine(id, agent, state, ask string, age pocket.Millis, finding, end, by string) string {
+	parts := []string{id + " " + agent, state}
+	if ask != "" {
+		parts = append(parts, "on "+ask)
+	}
+	parts = append(parts, fmt.Sprintf("%d min", max(0, (int64(age)+30000)/60000)))
+	if finding != "" {
+		parts = append(parts, "finding "+finding)
+	}
+	switch end {
+	case "":
+	case "timeout":
+		parts = append(parts, "no finding after 60 min")
+	case "stopped":
+		parts = append(parts, "stopped by "+firstNonEmpty(by, "Brian"))
+	case "plan":
+		parts = append(parts, "the plan ended")
+	default:
+		parts = append(parts, "did not start")
+	}
+	return strings.Join(parts, " · ")
 }
 
 // planFormView is the shape of the open action form: it builds again only

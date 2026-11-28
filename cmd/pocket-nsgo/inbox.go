@@ -1059,6 +1059,9 @@ type threadView struct {
 	Watch                   []string
 	Resolved                []pocket.DeskResolved
 	Answered                []pocket.DeskAnswered
+	Queued, Issues          []string
+	IssuesOpen, GitHub      []string
+	GitHubAt                string
 	ReportCount             int
 	Reports                 []threadReport
 	Events                  [][2]string // when and text
@@ -1149,7 +1152,18 @@ func (a *App) threadContext(cx *core.Scope, th *pocket.DeskThread, supplied ...*
 		if t.Watch != nil {
 			v.Watch = watchLines(t.Watch)
 		}
+		v.Queued, v.Issues, v.IssuesOpen = slices.Clone(t.Queued), slices.Clone(t.Issues), slices.Clone(t.IssuesOpen)
 		d := detail()
+		var g *pocket.GitHubView
+		if a.desk.view != nil {
+			g = a.desk.view.GitHub
+		}
+		if d != nil && d.GitHub != nil {
+			g = d.GitHub
+		}
+		if v.GitHub = threadGitHubLines(g, t); len(v.GitHub) > 0 && g.At != 0 {
+			v.GitHubAt = "read " + clock(g.At.Time())
+		}
 		if d != nil && len(d.Reports) > 0 {
 			v.ReportCount = len(d.Reports)
 			for i := len(d.Reports) - 1; i >= 0 && i >= len(d.Reports)-3; i-- {
@@ -1205,6 +1219,30 @@ func (a *App) threadDetails(cx *core.Scope, v threadView) core.Node {
 			rows = append(rows, caption(line))
 		}
 		add("Watch", "", rows...)
+	}
+	if len(v.Queued) > 0 {
+		var rows []core.Node
+		for _, line := range v.Queued {
+			rows = append(rows, caption("• "+line))
+		}
+		add("Queued wake-ups (not sent yet)", "", rows...)
+	}
+	if len(v.Issues)+len(v.IssuesOpen) > 0 {
+		var rows []core.Node
+		if len(v.Issues) > 0 {
+			rows = append(rows, core.Text{Content: strings.Join(v.Issues, ", "), Style: ui.TypeCode, Selectable: core.SelectableOn})
+		}
+		for _, line := range v.IssuesOpen {
+			rows = append(rows, toned(cx, "Still open after the merge: "+line, workspaceui.Warning))
+		}
+		add("Issues", "", rows...)
+	}
+	if len(v.GitHub) > 0 {
+		var rows []core.Node
+		for _, line := range v.GitHub {
+			rows = append(rows, toned(cx, line, workspaceui.Warning))
+		}
+		add("GitHub", v.GitHubAt, rows...)
 	}
 	if len(v.Resolved) > 0 {
 		var rows []core.Node

@@ -93,6 +93,49 @@ func (a *App) boardSupervisor(cx *core.Scope, c boardChoices) core.Node {
 		}}
 }
 
+// heldLine says why the meter holds a waiting row, and since when; empty
+// for a row it does not hold.
+func heldLine(r pocket.BoardRow) string {
+	if r.State != "waiting" || r.Held == nil || r.Held.Reason == "" {
+		return ""
+	}
+	line := "held: " + r.Held.Reason
+	if r.Held.At != 0 {
+		line += " · since " + clock(r.Held.At.Time())
+	}
+	return line
+}
+
+// boardTimes are the times the pick bound a row's start and until to:
+// "starts 22:00 · ends 06:30"; empty before a pick.
+func boardTimes(r pocket.BoardRow) string {
+	var parts []string
+	if r.StartAt != 0 {
+		parts = append(parts, "starts "+clock(r.StartAt.Time()))
+	}
+	if r.UntilAt != 0 {
+		parts = append(parts, "ends "+clock(r.UntilAt.Time()))
+	}
+	return strings.Join(parts, " · ")
+}
+
+// attemptText is a start attempt in a line: its number and time, how it
+// ended (in flight while it has not), its thread, the minutes it had
+// left, and its error.
+func attemptText(at pocket.BoardAttempt) string {
+	parts := []string{fmt.Sprintf("Attempt %d · %s", at.N, clock(at.At.Time())), firstNonEmpty(at.Outcome, "in flight")}
+	if at.Thread != "" {
+		parts = append(parts, at.Thread)
+	}
+	if at.Minutes != nil {
+		parts = append(parts, fmt.Sprintf("%d min left", *at.Minutes))
+	}
+	if at.Error != "" {
+		parts = append(parts, "error: "+at.Error)
+	}
+	return strings.Join(parts, " · ")
+}
+
 // boardEditorKey is what a row's form region draws again on: which form
 // is open, on which revision, and which opening of it.
 type boardEditorKey struct {
@@ -112,6 +155,15 @@ func (a *App) boardRowDetails(cx *core.Scope, r pocket.BoardRow) core.Node {
 	}
 	if r.PRCheck != nil {
 		out = append(out, strong("PR check"), body(fmt.Sprintf("%s #%d · checks %s · label %s", r.PRCheck.Repo, r.PRCheck.PR, r.PRCheck.Checks, r.PRCheck.Label)))
+	}
+	if times := boardTimes(r); times != "" {
+		out = append(out, strong("Times"), body(times))
+	}
+	if len(r.Attempts) > 0 {
+		out = append(out, strong("Start attempts"))
+		for _, at := range r.Attempts {
+			out = append(out, body(attemptText(at)))
+		}
 	}
 	row := r
 	begin := func(action string) func() {

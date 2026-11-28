@@ -202,8 +202,94 @@ func (a *App) motionThreadOf(th *pocket.DeskThread) motionThread {
 
 // motionStatus is how the Desk's last read went.
 type motionStatus struct {
-	Err, At, GitHub string
-	Has, Loading    bool
+	Err, At      string
+	GitHub       []string
+	Has, Loading bool
+}
+
+// githubWarnings are the warning lines of the Desk's last GitHub read, as
+// the web page says them: a failed read, the parts it cut short, and the
+// PR links no read gave facts for.
+func githubWarnings(g *pocket.GitHubView) []string {
+	if g == nil {
+		return nil
+	}
+	var out []string
+	if !g.OK {
+		line := "GitHub: read failed"
+		if g.At != 0 {
+			line += " at " + clock(g.At.Time())
+		}
+		out = append(out, line+": "+firstNonEmpty(g.Error, "unknown error"))
+	}
+	if len(g.Incomplete) > 0 {
+		out = append(out, "GitHub read incomplete: "+strings.Join(g.Incomplete, ", "))
+	}
+	if line := unreadText(g.Unread); line != "" {
+		out = append(out, line)
+	}
+	return out
+}
+
+// unreadText is the PR links no GitHub read gave facts for in more than
+// 30 minutes, in a line: "Unread: T12 (frostyard/x#5, 6 h), …", at most
+// 10, then how many more; empty with none.
+func unreadText(unread []pocket.UnreadLink) string {
+	if len(unread) == 0 {
+		return ""
+	}
+	var shown []string
+	for i, u := range unread {
+		if i == 10 {
+			break
+		}
+		shown = append(shown, fmt.Sprintf("%s (%s, %s)", u.Thread, u.Ref, spanWords(u.Age)))
+	}
+	line := "Unread: " + strings.Join(shown, ", ")
+	if more := len(unread) - 10; more > 0 {
+		line += fmt.Sprintf(", and %d more", more)
+	}
+	return line
+}
+
+// threadGitHubLines are what the Desk's GitHub read says of thread t: a
+// failed or incomplete read, its refs GitHub lacks, and its PR links no
+// read gave facts for.
+func threadGitHubLines(g *pocket.GitHubView, t *pocket.DeskThread) []string {
+	if g == nil {
+		return nil
+	}
+	var out []string
+	if !g.OK {
+		out = append(out, "The last read failed: "+firstNonEmpty(g.Error, "unknown error"))
+	}
+	if len(g.Incomplete) > 0 {
+		out = append(out, "The last read is incomplete: "+strings.Join(g.Incomplete, ", "))
+	}
+	for _, ref := range g.Missing {
+		if slices.ContainsFunc(t.PRs, func(pr pocket.DeskPR) bool { return strings.EqualFold(pr.Ref, ref) }) {
+			out = append(out, "GitHub lacks "+ref)
+		}
+	}
+	for _, u := range g.Unread {
+		if u.Thread == t.ID {
+			out = append(out, fmt.Sprintf("Unread for %s: %s", spanWords(u.Age), u.Ref))
+		}
+	}
+	return out
+}
+
+// spanWords says a span of milliseconds as the Desk does: 45 min, 6 h,
+// 3 d.
+func spanWords(ms int64) string {
+	minutes := max(0, ms/60000)
+	if minutes < 60 {
+		return fmt.Sprintf("%d min", minutes)
+	}
+	if hours := minutes / 60; hours < 48 {
+		return fmt.Sprintf("%d h", hours)
+	}
+	return fmt.Sprintf("%d d", minutes/60/24)
 }
 
 // motionGroupRows is a group of threads, newest first.
@@ -244,8 +330,8 @@ func (a *App) motionPane(cx *core.Scope) core.Node {
 	)
 	status := derive(a, cx, func() motionStatus {
 		s := motionStatus{Err: a.desk.err, Has: a.desk.view != nil, Loading: a.desk.loading, At: clock(a.desk.at)}
-		if v := a.desk.view; v != nil && v.GitHub != nil && !v.GitHub.OK {
-			s.GitHub = v.GitHub.Error
+		if v := a.desk.view; v != nil {
+			s.GitHub = githubWarnings(v.GitHub)
 		}
 		return s
 	}, func(cx *core.Scope, s motionStatus) core.Node {
@@ -259,8 +345,8 @@ func (a *App) motionPane(cx *core.Scope) core.Node {
 		case !s.Has && s.Loading:
 			out = append(out, loading(), muted(cx, "Reading the Desk… it may check GitHub first, which takes a moment."))
 		}
-		if s.GitHub != "" {
-			out = append(out, workspaceui.Banner{Tone: workspaceui.Warning, Icon: lucide.TriangleAlert, Text: "GitHub could not be read: " + s.GitHub})
+		for _, line := range s.GitHub {
+			out = append(out, workspaceui.Banner{Tone: workspaceui.Warning, Icon: lucide.TriangleAlert, Text: line})
 		}
 		if len(out) == 0 {
 			return nil
@@ -301,7 +387,7 @@ func (a *App) motionPane(cx *core.Scope) core.Node {
 		}
 		return stack(a.deskExtras(cx, a.desk.view), a.closedThreads(cx))
 	})
-	return motionPage(head, status, a.runningSection(cx), groups, runs, extras)
+	return motionPage(head, status, a.supervisorDoor(cx, "", true), a.runningSection(cx), groups, runs, extras)
 }
 
 // motionGroups are the threads by who moves them next, each group newest
@@ -796,6 +882,9 @@ func (a *App) boardRowCard(cx *core.Scope, v boardRowView) core.Node {
 	} else if r.Note != "" {
 		text = append(text, muted(cx, r.Note))
 	}
+	if line := heldLine(r); line != "" {
+		text = append(text, toned(cx, line, workspaceui.Warning))
+	}
 	id := r.ID
 	row := r
 	actions := []core.Node{ui.Button{Text: "Details", Variant: ui.ButtonSecondary, TestID: fmt.Sprint("board-details-", id), OnPress: a.on(func() {
@@ -868,6 +957,7 @@ type numbersView struct {
 	Agents       agentCostView
 	HasAgents    bool
 	Filters      numberFilterView
+	Coverage     numberCoverage
 	Tiles        []numberTile
 	Daily        []dailyDay
 	Projects     []numberProject
@@ -908,6 +998,7 @@ func (a *App) numbersView() numbersView {
 		v.HasAgents, v.Agents = true, agentCostView{Rows: agentCostRows(d.Agents), Partial: d.Agents.Partial, Pending: d.Agents.Pending}
 	}
 	v.Filters = a.numberFilterView(d)
+	v.Coverage = numberCoverageOf(d)
 	m := d.Totals
 	rate := "—"
 	if m.Completion.Rate != nil {
@@ -978,7 +1069,7 @@ func (a *App) numbersBody(cx *core.Scope, v numbersView) core.Node {
 	if v.HasAgents {
 		out = append(out, a.agentCostCard(cx, v.Agents))
 	}
-	out = append(out, a.numberFilters(cx, v.Filters))
+	out = append(out, numberCoverageWarnings(v.Coverage), a.numberFilters(cx, v.Filters), a.numberCoverageFold(cx, v.Coverage))
 	var tileRows []core.Node
 	for i := 0; i < len(v.Tiles); i += 4 {
 		var tiles []core.Node
