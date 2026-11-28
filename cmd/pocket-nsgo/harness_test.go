@@ -35,6 +35,10 @@ func reply(r *http.Request, body string) *http.Response {
 		Body: io.NopCloser(strings.NewReader(body)), Request: r}
 }
 
+// wait is how long a test waits for a request's answer to reach the UI
+// thread.
+const wait = 5 * time.Second
+
 // fixtureNow is the fixture's clock.
 var fixtureNow = time.Date(2026, 11, 12, 15, 30, 0, 0, time.Local)
 

@@ -14,10 +14,6 @@ type sessionToolsHTTP func(*http.Request) (*http.Response, error)
 
 func (f sessionToolsHTTP) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// wait is how long a test waits for a request's answer to reach the UI
-// thread.
-const wait = 5 * time.Second
-
 func TestSessionFindIncludesFoldedToolsAndEarlierRows(t *testing.T) {
 	app, a := startWindow(t, testOptions(t), func(a *App) {
 		teamFixture(a)

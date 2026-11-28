@@ -6,7 +6,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/nsgo-dev/nsgo/nsgotest"
 
@@ -19,9 +18,6 @@ const testPlanJSON = `{"id":"T7","title":"Ship a useful change","state":"review"
 type planHTTP func(*http.Request) (*http.Response, error)
 
 func (f planHTTP) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
-// wait is how long a test waits for the routes' answers.
-const wait = 5 * time.Second
 
 // planWindow starts the made-up team's window with routes answers its
 // requests.
