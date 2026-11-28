@@ -20,6 +20,18 @@ type ShiftGoal struct {
 	Stop          string `json:"stop"`
 	Check         string `json:"check"`
 	Worker        string `json:"worker"`
+	// Reason is why the shift stopped, as a code (ReasonWord in words).
+	Reason string `json:"reason"`
+	// Start and Deadline are the shift's start and stop times; nil when
+	// it has none.
+	Start    *Millis `json:"start"`
+	Deadline *Millis `json:"deadline"`
+	// StartWhy says why the start waits ("deepseek-peak").
+	StartWhy string `json:"startWhy"`
+	// Standing is the shift's state in a few words; Card the whole status
+	// card, as /team-shift status gives it.
+	Standing string `json:"standing"`
+	Card     string `json:"card"`
 }
 
 // ShiftGoal reads the session's goal. An absent module or goal is not an error.

@@ -41,7 +41,7 @@ func TestDeskViewDecodesReviewsAndWatchMachine(t *testing.T) {
 	if w == nil || w.Condition != condition {
 		t.Fatalf("watch = %+v, want condition %q", w, condition)
 	}
-	machine := DeskWatchMachine{Status: "pass", Text: "PR merged", Head: head, At: 3456}
+	machine := DeskWatchMachine{Status: "pass", Text: "PR merged", Head: head, At: 3456, Key: "check-1"}
 	if w.Machine == nil || *w.Machine != machine {
 		t.Errorf("machine = %+v, want %+v", w.Machine, machine)
 	}
