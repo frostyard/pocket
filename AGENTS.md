@@ -1,7 +1,7 @@
 # Pocket
 
 Pocket is a native desktop client of a Pi Pocket server and its
-pi-pocket-team modules, in Go on MyGo's native UI and frostui, for an owner
+pi-pocket-team modules, in Go on NSGo and frostui's workspaceui kit, for an owner
 who runs a team of agents and wants one window for what waits on them and
 what is in motion. Start at [docs/design/pocket.md](docs/design/pocket.md),
 then [docs/README.md](docs/README.md).
@@ -18,24 +18,29 @@ the canonical paths; keep content tool-agnostic.
   and golangci-lint and Node from `mise.toml`'s pins. `mise.lock` records the
   resolved versions and checksums of all three.
 - `make test` — every test, headless (`env -u DISPLAY -u WAYLAND_DISPLAY`,
-  `CGO_ENABLED=0`). MyGo's Tester needs Pango and cairo, no display.
+  `CGO_ENABLED=0`): the root module's, then the app's (`make nsgo-test`), which
+  `nsgotest` drives with no display and no text libraries.
 - `make verify` — the gate that leaves `git status` unchanged: `go mod tidy
-  -diff`, `go vet`, `go tool mygo vet .`, the gofmt check, the pinned
-  golangci-lint (as linux, darwin and windows), the template gate
-  (`scripts/check-template.mjs` and `test/*.test.mjs`), then `make test`.
+  -diff` and `go vet` of both modules, the gofmt check, the pinned
+  golangci-lint (as linux, darwin and windows, in both modules), the template
+  gate (`scripts/check-template.mjs` and `test/*.test.mjs`), then `make test`.
 - `make check` — `make fmt`, then `make verify`. `make ci` — what CI runs:
   `make verify`, the corrections check against `BASE`
   (`make ci BASE=origin/main`), `make race` and `make cross`.
-- `make run` starts the app; `make app` packages it (`go tool mygo build`:
-  `Pocket.app` and a disk image on macOS); `make dev` runs a packaged
-  development build.
-- `make install` (Linux only) runs `make app`, then installs for the user:
-  the app in `$(PREFIX)/lib/pocket` (`PREFIX` defaults to `~/.local`), a link
-  to it in `$(PREFIX)/bin`, and in `$XDG_DATA_HOME` the hicolor icons and the
-  desktop entry, each named after `mygo.json`'s `identifier`, which is the
-  windows' app ID (`StartupWMClass`). `make uninstall` removes those files.
-- `make snapshot` writes the views as PNGs in `build/snapshots`; `make live`
-  runs the live tests against real servers (README).
+- `make run` starts the app with NSGo's dev tool (`go tool nsgo dev` in
+  `cmd/pocket-nsgo`); `make build` builds its executable into `build/pocket`;
+  `make app` packages it with its installers (`go tool nsgo build`, into
+  `build/nsgo`).
+- `make install` (Linux only) packages the app for this machine, then installs
+  it for the user: the app (the executable `Pocket` with the terminal's
+  `libghostty-vt.so`) in `$(PREFIX)/lib/pocket` (`PREFIX` defaults to
+  `~/.local`), a link to it in `$(PREFIX)/bin`, and in `$XDG_DATA_HOME` the
+  hicolor icon and the desktop entry, each named after `nsgo.yaml`'s `id`,
+  which is the window's app ID (`StartupWMClass`). `make uninstall` removes
+  those files.
+- `make snapshot` (`make nsgo-pictures`) takes the window's pictures again in a
+  real Linux window under Xvfb, into `cmd/pocket-nsgo/comparison/linux`;
+  `make live` runs the live tests against real servers there (README).
 
 ## Skills (follow these for common tasks)
 
@@ -47,65 +52,59 @@ them rather than improvising, whichever agent you are. Start a new one from
 
 ## Code conventions (live — the code exists)
 
-- **The NSGo client** ([ADR-0012](docs/adr/0012-port-the-window-to-nsgo-on-the-shared-kit.md),
-  [plan](docs/plans/nsgo-port.md)). `cmd/pocket-nsgo` is a module of its own on
-  NSGo and frostui's `workspaceui` kit, package `main`: each file holds the
-  state logic of `internal/app`'s file of the same name and its views drawn on
-  NSGo; `react.go`, `root.go`, `shell.go`, `window.go`, `look.go` and
-  `activity.go` are the window. While both clients exist, a fix of the logic
-  lands in both. Rules there:
-  - `App` is plain state on NSGo's engine goroutine. A change calls
-    `a.changed()`; a press handler is `a.on(fn)`; a goroutine hands back with
-    `a.post` (or `a.request`). A region that follows the state is
-    `derive(a, cx, fn, draw)` over a plain value (no pointers into `App`, no
-    funcs), so it builds again only when that value changes; a single text
-    or flag is `a.textOf` / `follow`.
-  - A text field never sits in a region that builds again on unrelated
-    changes: its text is a `*core.Signal[string]` the state keeps.
-  - No color, text size, corner or padding number in a view: the kit's parts
-    and tokens, NSGo's `ui` controls by the kit's control map, and `look.go`'s
-    parts. A fill takes a ground color (`Inset`, `Surface`), never a text
-    color such as `Code`.
-  - The window's keys are commands in `window.go` (`commands()`); the shell's
-    are bound in the shell, the zoom's and Quit's at the root.
-  - Tests start the window headless on `nsgotest` with `harness_test.go`
-    (`startWindow`, `startTeam`, a desktop idiom). Name a test helper with its
-    area's prefix. A fake server answers the reads it does not test (404). `make
-    nsgo-pictures` keeps the window's pictures in `comparison/linux`: look at
-    them after a change of a view.
-- **Layout.** `cmd/pocket` is the program (window, keyring, notifications,
-  badge). `internal/pocket` is the server's client and holds no UI:
-  `client.go`, `api.go`, `desk.go`, `extras.go`, `shift.go`, `memory.go` (routes),
-  `running.go` (running board, background and schedule routes), `attachments.go` (upload and queue routes), `files.go` (changes, previews and downloads), `plans.go` (Desk plan contracts), `types.go` (wire types), `terminal.go` (shell transport), `stream.go` and `sse.go` (the
-  event stream), `view.go` (`View.Apply`, the port of the web app's
-  `mergeView`). `internal/app` is the window: `app.go` (state, events),
-  `derived.go` (cached Inbox, session states and thread matches),
-  `conn.go` (the link), `frame.go` (frame, commands, palette), `sidebar.go`,
-  `inbox.go`, `board_actions.go` (board details and actions), `core_memory.go` (Pi Pocket lessons), `motion.go` (In motion, Shift board, Numbers), `meter.go` (the Numbers Subscriptions card), `agent_cost.go` (the Numbers Cost by agent card), `numbers.go` (filters and records), `merge.go` (Approve + merge: cards,
-  dialog, results, receipts and Settings > GitHub), `merge_journal.go`
-  (`operations.json`), `desk.go`,
-  `desk_actions.go` (owner thread actions), `plans.go` (plan decisions and scope controls), `new_plan.go` (plan creation), `desk_extras.go` (supplementary lists),
-  `transcript.go`, `session_tools.go` (find, fork, export and new context), `session_files.go` (native diffs, previews and confirmed reverts), `new_session.go` (server directory prompt), `composer.go`, `subagents_pin.go` (the subagents bar and the way back to the parent, above the composer), `attachments.go` (file chips and queue controls), `upload_file_*.go` (platform file opens), `pages.go`, `session_details.go` (session
-  identity and shift goal), `notify.go`, `settings.go`,
-  `terminals.go` (the Terminal place, over `pocket.TermConn`),
-  `terminal_replay.go` (isolated history rendering), `arrakis.go` (the
-  Arrakis place: its scene from the window's state), `arrakis_scene.go` (its
-  layout and painter), `arrakis_action.go` (events between two views, and
-  the machines that play them), `arrakis_vision.go` (a made-up order, to
-  see it move), `arrakis_cast.go` (who is who), `artifacts.go`,
-  `running.go` (cross-session work), `background.go` (task output and the composer's background pill), `schedules.go` (scheduled messages), `timezone.go` (device IANA zone),
-  `refs.go`, `desk_refs.go` (desk ids as links), `desk_files.go` (read-only Desk Markdown), `browser_watch.go` (read-only browser frames), `wiki.go`, `teampage.go`,
-  `signin.go`, `webnav.go` (where the artifact web view may go, and its cookie)
-  and `webpane.go` (`ArtifactWeb`: the web view's sign-in, sign-out and native
-  calls, in order, over the `WebNative` that `cmd/pocket` gives it).
-  `internal/config` holds settings and credentials (`github.go`: the
-  owner's GitHub App sign-in, 1 keyring entry and no file;
-  `signin_lock*.go`: the operating-system lock that keeps 1 Pocket on that
-  sign-in); `internal/github` is the GitHub client that approves and merges
-  a PR as the owner (ADR-0008, ADR-0010): its reads, gates, intent check and
-  `Act`, the App's device-flow sign-in (`app.go`) and the leases and refresh
-  of its token (`tokensource.go`), with no UI; `cmd/pocket/github.go` joins
-  them for the app; `internal/icons` the icons Pocket draws.
+- **Layout.** `cmd/pocket-nsgo` is the app, a module of its own on NSGo and
+  frostui's `workspaceui` kit, package `main`
+  ([ADR-0012](docs/adr/0012-port-the-window-to-nsgo-on-the-shared-kit.md),
+  [ADR-0013](docs/adr/0013-make-the-nsgo-client-the-only-client.md)):
+  `main.go` (the platform: settings file, keyring, notifications, badge,
+  file pickers), `github_auth.go` (the GitHub App's sign-in over the keyring),
+  `webview_nsgo.go` (the artifact web view: `core.WebView`, its cookie and its
+  link rules), `react.go` (how state reaches views), `root.go` (the window,
+  toasts, confirmations), `shell.go` (the kit's shell: navigation, header,
+  content), `window.go` (commands, keys, palette, dialogs, the right panel,
+  Activity), `look.go` (the parts every place draws with), `activity.go`
+  (Activity's log); `app.go` (state, events), `derived.go` (cached Inbox,
+  session states and thread matches), `conn.go` (the link), `sidebar.go`,
+  `inbox.go`, `core_memory.go` (Pi Pocket lessons), `motion.go` (In motion,
+  Shift board, Numbers), `board_actions.go`, `meter.go`, `agent_cost.go`,
+  `numbers.go`, `merge.go` and `merge_journal.go` (Approve + merge and
+  Settings > GitHub), `desk.go`, `desk_actions.go`, `desk_extras.go`,
+  `desk_refs.go`, `desk_files.go`, `plans.go`, `new_plan.go`,
+  `transcript.go`, `entry_actions.go` (resend, fork from a reply, entries in
+  full, images, Try now), `session_tools.go`, `session_files.go`,
+  `session_owner.go` (trust, instructions, goal, budget, dismissing a failed
+  subagent), `new_session.go`, `composer.go`, `extension_commands.go`,
+  `subagents_pin.go`, `attachments.go`, `upload_file_*.go`, `pages.go` (the
+  right panel and agent pages), `session_details.go`, `running.go`,
+  `background.go`, `schedules.go`, `browser_watch.go` and `browser_drive.go`
+  (watching and driving Pi's browser), `notify.go`, `settings.go`,
+  `server_settings.go`, `spend.go`, `terminals.go`, `terminal_replay.go`,
+  `artifacts.go`, `webnav.go`, `webpane.go`, `wiki.go`, `teampage.go`,
+  `signin.go`, `refs.go`, `timezone.go`. `internal/pocket` is the server's
+  client and holds no UI: `client.go`, `api.go`, `desk.go`, `extras.go`,
+  `shift.go`, `memory.go`, `owner.go` (a session's and the server's owner
+  routes), `browser.go`, `running.go`, `attachments.go`, `files.go`,
+  `plans.go`, `types.go`, `terminal.go`, `stream.go` and `sse.go` (the event
+  stream), `view.go` (`View.Apply`, the port of the web app's `mergeView`).
+  `internal/config` holds settings and credentials (`github.go`: the owner's
+  GitHub App sign-in, 1 keyring entry and no file; `signin_lock*.go`: the
+  operating-system lock that keeps 1 Pocket on that sign-in);
+  `internal/github` is the GitHub client that approves and merges a PR as the
+  owner (ADR-0008, ADR-0010): its reads, gates, intent check and `Act`, the
+  App's device-flow sign-in (`app.go`) and the leases and refresh of its token
+  (`tokensource.go`), with no UI.
+- **State and views** (`cmd/pocket-nsgo/react.go`). `App` is plain state on
+  NSGo's engine goroutine. A change calls `a.changed()`; a press handler is
+  `a.on(fn)`; a goroutine hands back with `a.post` (or `a.request`). A region
+  that follows the state is `derive(a, cx, fn, draw)` over a plain value (no
+  pointers into `App`, no funcs), so it builds again only when that value
+  changes; a single text or flag is `a.textOf` / `follow`. A text field never
+  sits in a region that builds again on unrelated changes: its text is a
+  `*core.Signal[string]` the state keeps.
+- **The look.** No color, text size, corner or padding number in a view: the
+  kit's parts and tokens, NSGo's `ui` controls by the kit's control map
+  (frostui's `docs/specs/workspaceui.md`), and `look.go`'s parts. A fill takes
+  a ground color (`Inset`, `Surface`), never a text color such as `Code`.
 - **GitHub token leases.** A GitHub job takes 1 lease of the App token at
   its start (`a.gh.api(ctx, owner)`) and calls its release with `defer`;
   it never takes a second one. A refresh waits until every lease ends, so
@@ -127,17 +126,7 @@ them rather than improvising, whichever agent you are. Start a new one from
   The transcript's rows are built again only when the view's `Rev`, its entries
   or its order change: a live-only update refreshes each folded call's slot and
   approval and the live row in place, and keeps the search cache over the rows
-  (`internal/app/transcript.go`).
-- **MyGo's rules** (as frostui's): no `ui.Handle` made in a view; state lives
-  in structs. `Element.Selected` recolors text for an accent fill, so a card
-  that shows selection by its border uses `AccessSelected`.
-- **Drawn scenes.** A view that paints (Arrakis) builds an immutable scene
-  in the view and paints it in `Draw` from `p.Now()`; `Draw` changes no
-  state. Shapes that stay are paths, whose masks MyGo keeps; what moves is
-  discs, rectangles and transforms, so a frame makes no new mask. What
-  changed is an event the view finds between two scenes, never state the
-  painter keeps. Read
-  `ReduceMotion`, and ask for fewer frames where `p.Accelerated()` is false.
+  (`cmd/pocket-nsgo/transcript.go`).
 - **Protocol.** Speak the web app's protocol: a bearer token (never a cookie
   too), `X-Pocket: 1` on every request, `p=5` on the stream
   ([ADR-0004](docs/adr/0004-build-a-native-client-of-pi-pockets-own-api.md)).
@@ -152,13 +141,15 @@ them rather than improvising, whichever agent you are. Start a new one from
 - **Desk asks.** Keep a thread's asks in server filing order. Drafts and
   notification identity use `askKey` (id and generation), so reopening a
   plan ask never reuses an earlier answer draft.
-- **Notifications** go through `deliver` in `internal/app/notify.go`, never
+- **Notifications** go through `deliver` in `cmd/pocket-nsgo/notify.go`, never
   straight to `Options.Notify`
   ([ADR-0006](docs/adr/0006-filter-notifications-in-the-client.md)).
 - **Keys a terminal needs.** A command whose Ctrl key a shell uses (history,
   clear, cursor movement, tmux's prefix, readline's Alt keys) goes in `shellKeys`
-  (`internal/app/terminals.go`), which stands it aside while a terminal has
-  the focus, except on macOS, where it is a ⌘ key.
+  (`cmd/pocket-nsgo/window.go`), which stands it aside while a terminal has
+  the focus, except on macOS, where it is a ⌘ key. What a shell prints never
+  reaches the desktop: the terminal drops the OSC sequences of a directory,
+  the clipboard and notifications, and opens only web and mail links.
 - **Terminal replay.** Set `TermConn.Replay` before giving a connection to
   the emulator. Render history through the isolated reply sink; never forward
   raw history or use a timing flag to suppress asynchronously queued replies
@@ -168,12 +159,15 @@ them rather than improvising, whichever agent you are. Start a new one from
   An open dependency PR may be used for testing, never as the final merge pin.
 - **Every platform.** The app builds with `CGO_ENABLED=0` for darwin, linux
   and windows (`make cross`). Write keys for people with `keys()` and
-  `keyName()` (⌘ and ⌥ on macOS); bind them with `ui.Cmd`, which is Cmd there
-  and Ctrl elsewhere.
-- **Look at views.** View tests render with `ui.NewTesterWith`; set
-  `POCKET_SNAPSHOT_DIR` (or run `make snapshot`) and look at what a view
-  change draws before you call it done. The live tests skip unless their
-  servers are set.
+  `keyName()` (⌘ and ⌥ on macOS); bind them as NSGo's `mod+` keys, which are
+  ⌘ there and Ctrl elsewhere, as commands of `window.go` (the shell's in the
+  shell, the zoom's and Quit's at the window's root).
+- **Look at views.** Tests start the window headless on `nsgotest` with
+  `harness_test.go` (`startWindow`, `startTeam`, a desktop idiom); name a test
+  helper with its area's prefix, and let a fake server answer the reads it
+  does not test (404). `make snapshot` takes the window's pictures in a real
+  Linux window: look at them after a change of a view, and keep them changed
+  in the same change. The live tests skip unless their servers are set.
 - Run `make verify` before you call any change done. CI job `verify` runs
   `make ci`, which also checks the corrections records against the PR base: no
   record removed or renamed, only an empty `promoted_to` filled, and the old
@@ -206,9 +200,10 @@ PR already has. The same caller removes `ready-for-human` when the head moves
 after the label. Add a path when you add a file of that kind (signing, auth,
 publish, secrets, destructive operations, CI), with a `why` that names its
 category. Here the token's storage and use (`internal/config/secret.go`,
-`internal/pocket/client.go`, `cmd/pocket/main.go`), go.mod, go.sum and
-`.golangci.yml` are L2, and `mygo.json` and the tool pins are L1. The gate
-requires schema version 2.
+`internal/pocket/client.go`, `cmd/pocket-nsgo/main.go`), the artifact web
+view's cookie (`cmd/pocket-nsgo/webview_nsgo.go`), both modules' go.mod and
+go.sum, and `.golangci.yml` are L2, and `cmd/pocket-nsgo/nsgo.yaml` and the
+tool pins are L1. The gate requires schema version 2.
 
 **Vendored files.** `scripts/lib/risk-paths.mjs` and
 `scripts/check-corrections.mjs` are copies from frostyard/core; never edit them
@@ -225,8 +220,9 @@ by hand (`make verify` checks their hashes).
 - **Releases.** None yet. The maintainer (Brian) cuts them; agents never
   create or push a tag. The first release adds `.svu.yml` and `make bump`
   ([roadmap](docs/plans/roadmap.md)).
-- **License.** MIT. The app's icons are drawn here; the kit's are Lucide's
-  (frostui's `NOTICE`).
+- **License.** MIT. The app's icons are Lucide's, from NSGo
+  (`icons/lucide`); NSGo's notices ship in the package's
+  `THIRD_PARTY_NOTICES.txt`.
 
 ## Documentation rules (enforced)
 

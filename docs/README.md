@@ -25,6 +25,7 @@ Docs are split by the question they answer:
 - [0010 — Act as the owner through a GitHub App user token](adr/0010-act-as-the-owner-through-a-github-app-user-token.md)
 - [0011 — Act where the owner can bypass, only on rules Pocket proves](adr/0011-act-where-the-owner-can-bypass-only-on-rules-pocket-proves.md)
 - [0012 — Port the window to NSGo on the shared kit](adr/0012-port-the-window-to-nsgo-on-the-shared-kit.md)
+- [0013 — Make the NSGo client the only client](adr/0013-make-the-nsgo-client-the-only-client.md)
 
 ### Org-wide decisions
 

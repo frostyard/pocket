@@ -1,5 +1,9 @@
 # Plan: The NSGo client
 
+**Status (2026-11-28):** Phases 1, 2 and 5 are done, Phase 3's first group
+and the browser's driving are built, and Phase 4 holds the owner's day of
+use ([ADR-0013](../adr/0013-make-the-nsgo-client-the-only-client.md)).
+
 This plan takes Pocket's window from MyGo and frostui to NSGo on frostui's
 `workspaceui` kit ([ADR-0012](../adr/0012-port-the-window-to-nsgo-on-the-shared-kit.md)),
 as frostyard/frostmail moved its client, then adds what Pi Pocket v0.30 and
@@ -134,8 +138,13 @@ second and third groups are built.
 `POST /api/logout` is not among them: it clears the web app's cookie and
 revokes no bearer token, and Pocket deletes the artifact view's cookie itself.
 
-The client's routes of the first group exist in `internal/pocket/owner.go`,
-with protocol tests; their views are not built yet.
+The first group is built (2026-11-28): its routes in `internal/pocket`
+(`owner.go`, `browser.go`) with protocol tests, and its views in
+`cmd/pocket-nsgo` (`session_owner.go`, `entry_actions.go`,
+`extension_commands.go`, `server_settings.go`, `spend.go`, the Desk's views,
+`browser_drive.go`). Not built: changing a project's trust once decided (no
+place for it yet), the worktree option of fork and resend, and a module's
+clipped presentations.
 
 **Dropped (the owner, 2026-11-28):** the collaboration of several people
 (chat, reactions, pins, shared notes, turns, typing, presence) and people and
@@ -147,7 +156,9 @@ browser watch, where it is not a long stretch: clicks and keys on the frame
 viewport, open and stop (`browser/navigate`, `back`, `forward`, `reload`,
 `viewport`, `open`, `stop`), and the console and dev servers
 (`GET browser/console`, `browser/servers`). Watching stays explicit, and
-driving it asks the owner to take control first.
+driving it asks the owner to take control first. Built 2026-11-28
+(`browser_drive.go`); a press is a click (no drag), and the driven page sits
+in the right panel's width.
 
 - **Done when:** the first group is built and checked against a real server,
   and the owner has said which of the second group to build.
@@ -155,17 +166,18 @@ driving it asks the owner to take control first.
 ## Phase 4 — The NSGo client is the default (S)
 
 - `make run`, `make app`, `make install` and the README build and start the
-  NSGo client; the MyGo client stays reachable for one release.
-- Its pictures (`cmd/pocket-nsgo/comparison/linux`) are the README's.
+  NSGo client (done 2026-11-28; with no release, MyGo did not stay for one).
+- Its pictures (`cmd/pocket-nsgo/comparison/linux`) are the README's (done).
 - **Done when:** the owner uses the NSGo client for a full working day.
 
-## Phase 5 — MyGo is removed (M)
+## Phase 5 — MyGo is removed (done)
 
 - Once Phase 2 is done: a new ADR supersedes ADR-0004's choice of MyGo and
   frostui; `internal/app`, `cmd/pocket`, `mygo.json` and what names them go,
   with Arrakis, which the owner does not want (2026-11-28).
 - **Done when:** the root `go.mod` names neither MyGo nor frostui's root
-  module.
+  module. Done 2026-11-28
+  ([ADR-0013](../adr/0013-make-the-nsgo-client-the-only-client.md)).
 
 ## Open questions
 
@@ -177,5 +189,6 @@ driving it asks the owner to take control first.
 ## References
 
 - Implements: [design/pocket.md](../design/pocket.md),
-  [ADR-0012](../adr/0012-port-the-window-to-nsgo-on-the-shared-kit.md)
+  [ADR-0012](../adr/0012-port-the-window-to-nsgo-on-the-shared-kit.md),
+  [ADR-0013](../adr/0013-make-the-nsgo-client-the-only-client.md)
 - frostmail: `docs/plans/0017-nsgo-as-the-only-client.md`
