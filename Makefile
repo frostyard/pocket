@@ -1,9 +1,9 @@
-.PHONY: verify verify-static verify-template check ci fmt lint lint-version-check test race cross tidy corrections-base build run app dev install uninstall linux-only refresh-desktop snapshot live nsgo-build nsgo-run nsgo-test nsgo-app nsgo-live nsgo-pictures
+.PHONY: verify verify-static verify-template check ci fmt lint lint-version-check test race cross tidy corrections-base build run app dev install uninstall linux-only refresh-desktop snapshot live nsgo-test nsgo-live nsgo-pictures
 
 GOCMD ?= go
 
-# Pocket builds without CGO everywhere: MyGo loads GTK, OpenGL and the
-# platform's libraries at run time with purego.
+# Pocket builds without CGO everywhere: NSGo loads GTK, the terminal's
+# libghostty-vt and the platform's libraries at run time with purego.
 CGO_ENABLED = 0
 
 # Pinned golangci-lint release, read from mise.toml, the single source of
@@ -23,34 +23,35 @@ NODE_MAJOR := $(shell node -p "process.versions.node.split('.')[0]" 2>/dev/null)
 # pair; make ci runs make cross, so CI's verify job checks every pair.
 CROSS_TARGETS ?= linux/amd64 linux/arm64 windows/amd64 windows/arm64 darwin/amd64 darwin/arm64
 
-# The NSGo client (docs/adr/0012-port-the-window-to-nsgo-on-the-shared-kit.md):
-# a module of its own, as frostmail's is, so that the root module requires
-# no NSGo and the NSGo module neither MyGo nor frostui's root module.
+# The app (docs/adr/0013-make-the-nsgo-client-the-only-client.md): a module
+# of its own on NSGo, as frostmail's is; the root module holds the server's
+# client, the settings and GitHub, and requires no UI.
 NSGO_DIR := cmd/pocket-nsgo
-# The pairs the NSGo client builds for: NSGo's desktops.
+# The pairs the app builds for: NSGo's desktops.
 NSGO_TARGETS ?= linux/amd64 linux/arm64 windows/amd64 windows/arm64 darwin/amd64 darwin/arm64
-
-# Where make snapshot and make live write the views as PNGs.
-SNAPSHOT_DIR ?= build/snapshots
+# NSGo's name for this machine's Linux target (linux_x64, linux_arm64).
+NSGO_ARCH := $(subst amd64,x64,$(shell $(GOCMD) env GOARCH))
 
 # Where make install puts Pocket, on Linux: the app in PREFIX/lib/pocket, its
-# command in PREFIX/bin, its desktop entry and icons in the user's data
-# folder. The entry and the icons are named after the app's identifier
-# (mygo.json), which is the app ID of Pocket's windows.
+# command in PREFIX/bin, its desktop entry and icon in the user's data
+# folder. The entry and the icon are named after the app's identifier
+# (nsgo.yaml's id), which is the app ID of Pocket's window.
 PREFIX ?= $(HOME)/.local
 DATA_HOME := $(if $(XDG_DATA_HOME),$(XDG_DATA_HOME),$(HOME)/.local/share)
-APP_ID := $(strip $(shell sed -n 's/^ *"identifier": *"\(.*\)",*$$/\1/p' mygo.json))
+APP_ID := $(strip $(shell sed -n 's/^id: //p' $(NSGO_DIR)/nsgo.yaml))
+APP_VERSION := $(strip $(shell sed -n 's/^version: //p' $(NSGO_DIR)/nsgo.yaml))
 INSTALL_APP = $(PREFIX)/lib/pocket
 INSTALL_BIN = $(PREFIX)/bin/pocket
 INSTALL_ENTRY = $(DATA_HOME)/applications/$(APP_ID).desktop
 INSTALL_ICONS = $(DATA_HOME)/icons/hicolor
-# What make app builds for this machine, and the list of the app's files
-# that MyGo writes there.
-APP_OUT = build/mygo/linux-$(shell $(GOCMD) env GOARCH)
-APP_FILES = .mygo-files
+# What make install packages for this machine: NSGo's package folder, the
+# executable Pocket with the terminal's libghostty-vt.so beside it.
+APP_OUT = build/nsgo-install/Pocket-$(APP_VERSION)-linux_$(NSGO_ARCH)
+# The files of the package make install copies, and make uninstall removes.
+APP_FILES = Pocket libghostty-vt.so THIRD_PARTY_NOTICES.txt
 
-# The tests need no display: MyGo's Tester draws on the CPU with Pango and
-# cairo. Unsetting DISPLAY and WAYLAND_DISPLAY proves it on a desktop too.
+# The tests need no display: nsgotest drives the window headless.
+# Unsetting DISPLAY and WAYLAND_DISPLAY proves it on a desktop too.
 HEADLESS = env -u DISPLAY -u WAYLAND_DISPLAY
 
 fmt:
@@ -119,8 +120,8 @@ verify-template:
 	node scripts/check-template.mjs
 	node --test test/*.test.mjs
 
-# The non-mutating static checks: tidy diff, vet, MyGo's build-lifetime vet,
-# gofmt, the pinned lint and the template gate
+# The non-mutating static checks: tidy diff, vet, gofmt, the pinned lint and
+# the template gate
 verify-static:
 	@echo "==> verify: go.mod is tidy"
 	$(GOCMD) mod tidy -diff
@@ -128,8 +129,6 @@ verify-static:
 	@echo "==> verify: go vet"
 	CGO_ENABLED=$(CGO_ENABLED) $(GOCMD) vet ./...
 	cd $(NSGO_DIR) && CGO_ENABLED=$(CGO_ENABLED) $(GOCMD) vet ./...
-	@echo "==> verify: mygo vet (native UI build lifetimes)"
-	$(GOCMD) tool mygo vet .
 	@echo "==> verify: gofmt"
 	test -z "$$(gofmt -s -l .)"
 	@echo "==> verify: lint"
@@ -168,52 +167,49 @@ corrections-base:
 	fi; \
 	node scripts/check-corrections.mjs --base "$(BASE)"
 
-# Build the executable for this machine into build/pocket.
+# Build the app's executable for this machine into build/pocket, with the
+# app's identity from nsgo.yaml (the terminal's library is not beside it:
+# make run and make app bring it).
 build:
-	CGO_ENABLED=$(CGO_ENABLED) $(GOCMD) build -o build/pocket ./cmd/pocket
+	scripts/build-nsgo-native.sh build/pocket
 
-# Build and start the app.
+# Start the app with NSGo's dev tool, which brings the terminal's library and
+# the app's identity.
 run:
-	CGO_ENABLED=$(CGO_ENABLED) $(GOCMD) run ./cmd/pocket
+	cd $(NSGO_DIR) && $(GOCMD) tool nsgo dev
 
-# The app as people install it, for this machine: Pocket.app and a disk
-# image on macOS (signed ad hoc unless mygo.json names an identity), the
-# executable and packages on Linux. Output in build/mygo.
+# The app as people install it, for this machine, with its installers:
+# NSGo's packages in build/nsgo.
 app:
-	$(GOCMD) tool mygo build
+	cd $(NSGO_DIR) && $(GOCMD) tool nsgo build -output $(CURDIR)/build/nsgo
 
-# A development build, packaged so that macOS shows its notifications.
-dev:
-	$(GOCMD) tool mygo dev
+# A development build: make run.
+dev: run
 
 # Fail unless this is Linux, where make install and make uninstall work.
 linux-only:
 	@[ "$$(uname -s)" = Linux ] || { echo "make install and make uninstall are for Linux (found $$(uname -s)); on macOS, make app builds Pocket.app"; exit 1; }
-	@test -n "$(APP_ID)" || { echo "mygo.json names no identifier"; exit 1; }
+	@test -n "$(APP_ID)" || { echo "$(NSGO_DIR)/nsgo.yaml names no id"; exit 1; }
 	@test -n "$(PREFIX)" && test -n "$(HOME)" || { echo "PREFIX and HOME must be set"; exit 1; }
 
-# Install the app for this user, on Linux: the production build of make app
-# (the executable with the terminal's library beside it) in INSTALL_APP, a
-# link to it in PREFIX/bin, the icons in the hicolor theme at the sizes MyGo
-# draws them, and a desktop entry. StartupWMClass is the identifier, which
-# cmd/pocket gives the windows as their app ID. The list of the app's files
-# goes with them, for make uninstall.
-install: linux-only app
-	@test -x $(APP_OUT)/pocket || { echo "make app left no $(APP_OUT)/pocket"; exit 1; }
+# Install the app for this user, on Linux: NSGo's package for this machine
+# (the executable Pocket with the terminal's library beside it) in
+# INSTALL_APP, a link to it in PREFIX/bin, its icon in the hicolor theme, and
+# a desktop entry. StartupWMClass is the identifier, the app ID of Pocket's
+# window.
+install: linux-only
+	cd $(NSGO_DIR) && $(GOCMD) tool nsgo build -installers=false -target linux_$(NSGO_ARCH) -output $(CURDIR)/build/nsgo-install
+	@test -x $(APP_OUT)/Pocket || { echo "nsgo build left no $(APP_OUT)/Pocket"; exit 1; }
 	@if [ -e "$(INSTALL_BIN)" ] && [ ! -L "$(INSTALL_BIN)" ]; then echo "$(INSTALL_BIN) is not make install's link: move it away first"; exit 1; fi
 	@mkdir -p "$(INSTALL_APP)" "$(dir $(INSTALL_BIN))" "$(dir $(INSTALL_ENTRY))"
-	@grep -v -x -e pocket.desktop -e pocket.png $(APP_OUT)/$(APP_FILES) > "$(INSTALL_APP)/$(APP_FILES)"
-	@while IFS= read -r f; do \
+	@for f in $(APP_FILES); do \
 		cp -p "$(APP_OUT)/$$f" "$(INSTALL_APP)/$$f" || exit 1; \
 		echo "installed $(INSTALL_APP)/$$f"; \
-	done < "$(INSTALL_APP)/$(APP_FILES)"
-	@ln -sfn "$(INSTALL_APP)/pocket" "$(INSTALL_BIN)"
-	@echo "installed $(INSTALL_BIN)"
-	@for icon in $(APP_OUT)/pocket-*x*.png; do \
-		size=$${icon##*/pocket-}; size=$${size%.png}; \
-		install -Dm644 "$$icon" "$(INSTALL_ICONS)/$$size/apps/$(APP_ID).png" || exit 1; \
-		echo "installed $(INSTALL_ICONS)/$$size/apps/$(APP_ID).png"; \
 	done
+	@ln -sfn "$(INSTALL_APP)/Pocket" "$(INSTALL_BIN)"
+	@echo "installed $(INSTALL_BIN)"
+	@install -Dm644 "$(APP_OUT)/$(APP_ID).png" "$(INSTALL_ICONS)/512x512/apps/$(APP_ID).png"
+	@echo "installed $(INSTALL_ICONS)/512x512/apps/$(APP_ID).png"
 	@printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Pocket' \
 		'Comment=One window for a team of agents' \
 		'Exec="$(INSTALL_BIN)"' 'Icon=$(APP_ID)' 'Categories=Development;' \
@@ -225,12 +221,9 @@ install: linux-only app
 # Remove the files make install wrote, one by one, and nothing else: the
 # settings and the token in the keyring stay.
 uninstall: linux-only
-	@if [ -f "$(INSTALL_APP)/$(APP_FILES)" ]; then \
-		while IFS= read -r f; do rm -f "$(INSTALL_APP)/$$f"; done < "$(INSTALL_APP)/$(APP_FILES)"; \
-		rm -f "$(INSTALL_APP)/$(APP_FILES)"; \
-		rmdir "$(INSTALL_APP)" || echo "left $(INSTALL_APP): it holds files make install did not write"; \
-	fi
-	@if [ -L "$(INSTALL_BIN)" ] && [ "$$(readlink "$(INSTALL_BIN)")" = "$(INSTALL_APP)/pocket" ]; then \
+	@for f in $(APP_FILES); do rm -f "$(INSTALL_APP)/$$f"; done
+	@if [ -d "$(INSTALL_APP)" ]; then rmdir "$(INSTALL_APP)" || echo "left $(INSTALL_APP): it holds files make install did not write"; fi
+	@if [ -L "$(INSTALL_BIN)" ] && [ "$$(readlink "$(INSTALL_BIN)")" = "$(INSTALL_APP)/Pocket" ]; then \
 		rm -f "$(INSTALL_BIN)"; \
 	elif [ -e "$(INSTALL_BIN)" ] || [ -L "$(INSTALL_BIN)" ]; then \
 		echo "left $(INSTALL_BIN): make install did not write it"; \
@@ -244,39 +237,23 @@ refresh-desktop:
 	@if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database -q "$(dir $(INSTALL_ENTRY))" || true; fi
 	@if command -v gtk-update-icon-cache >/dev/null 2>&1; then gtk-update-icon-cache -q -t -f "$(INSTALL_ICONS)" || true; fi
 
-# Write the views, light and dark, as PNGs in SNAPSHOT_DIR.
-snapshot:
-	@mkdir -p $(SNAPSHOT_DIR)
-	POCKET_SNAPSHOT_DIR=$(abspath $(SNAPSHOT_DIR)) $(HEADLESS) CGO_ENABLED=$(CGO_ENABLED) $(GOCMD) test ./internal/app -run 'Snapshot' -count=1
-	POCKET_DARK=1 POCKET_SNAPSHOT_DIR=$(abspath $(SNAPSHOT_DIR)) $(HEADLESS) CGO_ENABLED=$(CGO_ENABLED) $(GOCMD) test ./internal/app -run 'TeamSnapshots' -count=1
+# Take the window's pictures again (make nsgo-pictures).
+snapshot: nsgo-pictures
 
-# The live tests against real Pi Pocket servers: set POCKET_TEST_SERVER and
-# POCKET_TEST_TOKEN, and POCKET_DEMO_SERVER and POCKET_DEMO_TOKEN (README).
+# The live tests against real Pi Pocket servers, in a real Linux window: set
+# POCKET_TEST_SERVER and POCKET_TEST_TOKEN, and POCKET_DEMO_SERVER and
+# POCKET_DEMO_TOKEN (README). Their pictures go to build/live.
 live:
-	@mkdir -p $(SNAPSHOT_DIR)
-	POCKET_SNAPSHOT_DIR=$(abspath $(SNAPSHOT_DIR)) $(HEADLESS) CGO_ENABLED=$(CGO_ENABLED) $(GOCMD) test ./internal/app -run 'TestLive' -count=1 -v
+	@command -v xvfb-run >/dev/null 2>&1 || { echo "make live needs xvfb-run (the xvfb package)"; exit 1; }
+	@mkdir -p $(NSGO_DIR)/build/live
+	cd $(NSGO_DIR) && $(NSGO_LIVE) -run '^TestLive' -screenshots build/live .
 
-# The NSGo client (cmd/pocket-nsgo). Its tests run headless on nsgotest,
-# with no display.
+# The app's tests (cmd/pocket-nsgo) run headless on nsgotest, with no
+# display.
 nsgo-test:
 	cd $(NSGO_DIR) && $(HEADLESS) CGO_ENABLED=$(CGO_ENABLED) $(GOCMD) test ./...
 
-# Build the NSGo client for this machine into build/pocket-nsgo, with the
-# app's identity from nsgo.yaml.
-nsgo-build:
-	scripts/build-nsgo-native.sh build/pocket-nsgo
-
-# Run the NSGo client with NSGo's dev tool, which brings the terminal's
-# library and the app's identity.
-nsgo-run:
-	cd $(NSGO_DIR) && $(GOCMD) tool nsgo dev
-
-# Package the NSGo client for this machine, with its installers, into
-# build/nsgo.
-nsgo-app:
-	cd $(NSGO_DIR) && $(GOCMD) tool nsgo build -output $(CURDIR)/build/nsgo
-
-# The NSGo client's suite in a real Linux window, under Xvfb, and its kept
+# The app's suite in a real Linux window, under Xvfb, and its kept
 # pictures taken again (cmd/pocket-nsgo/comparison/linux).
 NSGO_LIVE = env -u WAYLAND_DISPLAY GDK_BACKEND=x11 XDG_SESSION_TYPE=x11 \
 	xvfb-run -a -s "-screen 0 1600x1200x24" $(GOCMD) tool nsgo test -target linux

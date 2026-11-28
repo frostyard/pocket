@@ -28,7 +28,7 @@ import (
 // GitHub calls are built from the Desk row's ref, never from its url.
 
 // GitHubAuth is the GitHub App sign-in: the keyring entry, the device flow
-// and the leased token behind 1 seam (cmd/pocket/github.go joins them).
+// and the leased token behind 1 seam (github_auth.go joins them).
 // Tests give a fake.
 type GitHubAuth interface {
 	Open() error

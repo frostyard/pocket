@@ -50,7 +50,7 @@
     {
       "glob": "go.mod",
       "level": "L2",
-      "why": "supply chain: the module's requirements and the mygo build tool"
+      "why": "supply chain: the module's requirements"
     },
     {
       "glob": "go.sum",
@@ -63,22 +63,12 @@
       "why": "secrets and credentials: where the sign-in token is kept, in the keyring or a file"
     },
     {
-      "glob": "cmd/pocket/main.go",
-      "level": "L2",
-      "why": "secrets and credentials: the keyring service the token is stored under"
-    },
-    {
       "glob": "internal/pocket/client.go",
       "level": "L2",
       "why": "auth: sign-in links, invites and the bearer token on every request"
     },
     {
-      "glob": "mygo.json",
-      "level": "L1",
-      "why": "publication: the app's identifier and signing settings for mygo build"
-    },
-    {
-      "glob": "internal/app/terminal_replay.go",
+      "glob": "cmd/pocket-nsgo/terminal_replay.go",
       "level": "L2",
       "why": "destructive operations: isolates historical terminal queries from live shell input, where they could run commands"
     },
@@ -88,7 +78,7 @@
       "why": "auth: authenticated shell input and terminal replay boundary"
     },
     {
-      "glob": "internal/app/desk_actions.go",
+      "glob": "cmd/pocket-nsgo/desk_actions.go",
       "level": "L2",
       "why": "destructive operations: owner controls can drop or close Desk threads"
     },
@@ -98,17 +88,17 @@
       "why": "destructive operations: sends Desk drop and close requests"
     },
     {
-      "glob": "internal/app/board_actions.go",
+      "glob": "cmd/pocket-nsgo/board_actions.go",
       "level": "L2",
       "why": "destructive operations: owner controls drop or resolve shift board rows"
     },
     {
-      "glob": "internal/app/desk.go",
+      "glob": "cmd/pocket-nsgo/desk.go",
       "level": "L2",
       "why": "destructive operations: dispatches Desk and board drop and close requests"
     },
     {
-      "glob": "internal/app/session_tools.go",
+      "glob": "cmd/pocket-nsgo/session_tools.go",
       "level": "L2",
       "why": "destructive operations: confirms and dispatches context reset"
     },
@@ -118,7 +108,7 @@
       "why": "destructive operations: sends context reset and authenticated export"
     },
     {
-      "glob": "cmd/pocket/files.go",
+      "glob": "cmd/pocket-nsgo/main.go",
       "level": "L2",
       "why": "destructive operations: writes exports to a user-selected local path, over a file that is there"
     },
@@ -128,17 +118,17 @@
       "why": "destructive operations: stops running tasks or cancels scheduled messages"
     },
     {
-      "glob": "internal/app/running.go",
+      "glob": "cmd/pocket-nsgo/running.go",
       "level": "L2",
       "why": "destructive operations: stops running tasks or cancels scheduled messages"
     },
     {
-      "glob": "internal/app/background.go",
+      "glob": "cmd/pocket-nsgo/background.go",
       "level": "L2",
       "why": "destructive operations: stops running tasks or cancels scheduled messages"
     },
     {
-      "glob": "internal/app/schedules.go",
+      "glob": "cmd/pocket-nsgo/schedules.go",
       "level": "L2",
       "why": "destructive operations: stops running tasks or cancels scheduled messages"
     },
@@ -148,12 +138,12 @@
       "why": "destructive operations: withdraws queued messages and uploads selected local files"
     },
     {
-      "glob": "internal/app/attachments.go",
+      "glob": "cmd/pocket-nsgo/attachments.go",
       "level": "L2",
       "why": "destructive operations: withdraws queued messages and uploads selected local files"
     },
     {
-      "glob": "internal/app/upload_file_*.go",
+      "glob": "cmd/pocket-nsgo/upload_file_*.go",
       "level": "L2",
       "why": "secrets and credentials: opens the local files that an upload sends, without blocking on special files"
     },
@@ -163,7 +153,7 @@
       "why": "destructive operations: confirmed reverts, and authenticated file reads and downloads"
     },
     {
-      "glob": "internal/app/session_files.go",
+      "glob": "cmd/pocket-nsgo/session_files.go",
       "level": "L2",
       "why": "destructive operations: confirmed reverts, and authenticated file reads and downloads"
     },
@@ -173,12 +163,12 @@
       "why": "destructive operations: plan approval, scope revision, consult stops or plan creation"
     },
     {
-      "glob": "internal/app/plans.go",
+      "glob": "cmd/pocket-nsgo/plans.go",
       "level": "L2",
       "why": "destructive operations: plan approval, scope revision, consult stops or plan creation"
     },
     {
-      "glob": "internal/app/new_plan.go",
+      "glob": "cmd/pocket-nsgo/new_plan.go",
       "level": "L2",
       "why": "destructive operations: plan approval, scope revision, consult stops or plan creation"
     },
@@ -193,12 +183,12 @@
       "why": "secrets and credentials: the GitHub tokens in the keyring"
     },
     {
-      "glob": "internal/app/merge.go",
+      "glob": "cmd/pocket-nsgo/merge.go",
       "level": "L2",
       "why": "destructive operations: approves and merges PRs as the owner"
     },
     {
-      "glob": "internal/app/merge_journal.go",
+      "glob": "cmd/pocket-nsgo/merge_journal.go",
       "level": "L2",
       "why": "destructive operations: approves and merges PRs as the owner"
     },
@@ -216,11 +206,6 @@
       "glob": "cmd/pocket-nsgo/nsgo.yaml",
       "level": "L1",
       "why": "publication: the NSGo client's identifier, version and package targets"
-    },
-    {
-      "glob": "cmd/pocket-nsgo/main.go",
-      "level": "L2",
-      "why": "secrets and credentials: the keyring service the NSGo client keeps the token under"
     },
     {
       "glob": "cmd/pocket-nsgo/github_auth.go",

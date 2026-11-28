@@ -7,8 +7,8 @@ import (
 	"strings"
 )
 
-// Keyring is the part of a credential store Pocket uses: mygo.Secrets in
-// the app, a map in tests.
+// Keyring is the part of a credential store Pocket uses: NSGo's secure
+// store in the app (cmd/pocket-nsgo/main.go), a map in tests.
 type Keyring interface {
 	Set(key string, value []byte) error
 	Get(key string) ([]byte, error)

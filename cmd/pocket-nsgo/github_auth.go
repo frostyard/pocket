@@ -10,7 +10,7 @@ import (
 // githubAuth joins the App's sign-in for the window
 // (docs/adr/0010-act-as-the-owner-through-a-github-app-user-token.md): the
 // sign-in lock, 1 keyring entry, the device flow and the leased token. It
-// is the seam internal/app calls; the lease and the refresh live in
+// is the seam the window calls; the lease and the refresh live in
 // github.TokenSource.
 type githubAuth struct {
 	oauth   *github.OAuth

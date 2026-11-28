@@ -42,13 +42,11 @@ jobs:
           install: true
           install_args: golangci-lint node
           cache: true
-      # MyGo's Tester lays text out with Pango and cairo (no GTK, no display).
-      - name: Install the text runtime of the UI tests
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends fonts-dejavu-core libpangocairo-1.0-0
+      # The app's tests run headless on nsgotest, which lays text out
+      # without the system's text libraries: no package to install.
       # make ci also runs make cross: it builds and vets every target of the
-      # Makefile's CROSS_TARGETS, so no other job repeats that build.
+      # Makefile's CROSS_TARGETS and NSGO_TARGETS, so no other job repeats
+      # that build.
       - run: make ci BASE="$BASE"
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
