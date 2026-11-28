@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/frostyard/pocket/internal/pocket"
+	"github.com/nsgo-dev/nsgo/core"
 )
 
 type runningState struct {
@@ -100,3 +101,7 @@ func scheduleSummary(s pocket.Schedule) string {
 	}
 	return text
 }
+
+// The views of this file that are not drawn on NSGo yet (the port's plan).
+
+func (a *App) runningSection(cx *core.Scope) core.Node { return nil }

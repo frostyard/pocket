@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/frostyard/pocket/internal/pocket"
+	"github.com/nsgo-dev/nsgo/core"
 )
 
 type composerFile struct {
@@ -373,3 +374,9 @@ func (a *App) pendingQueued() (string, bool) {
 // queueDockHeight is the tallest the dock draws before it scrolls: a short
 // queue takes its own height, a long one scrolls, and the field stays whole.
 const queueDockHeight = 180
+
+// The views of this file that are not drawn on NSGo yet (the port's plan).
+
+func (a *App) queueDock(cx *core.Scope) core.Node { return nil }
+
+func (a *App) attachmentChips(cx *core.Scope) core.Node { return nil }

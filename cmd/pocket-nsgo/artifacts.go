@@ -293,3 +293,5 @@ func (a *App) artifactVersion(x *pocket.Artifact) int {
 // The views of this file that are not drawn on NSGo yet (the port's plan).
 
 func (a *App) artifactsPane(cx *core.Scope) core.Node { return notPorted("artifactsPane") }
+
+func (a *App) artifactButtons(cx *core.Scope, ids []string, prefer []int) core.Node { return nil }

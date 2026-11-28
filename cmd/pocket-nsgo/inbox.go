@@ -347,4 +347,6 @@ func (a *App) inboxPane(cx *core.Scope) core.Node { return notPorted("inboxPane"
 
 func (a *App) inboxContext(cx *core.Scope) core.Node { return nil }
 
-func (a *App) threadContext(cx *core.Scope, th *pocket.DeskThread) core.Node { return nil }
+func (a *App) threadContext(cx *core.Scope, th *pocket.DeskThread, supplied ...*pocket.DeskThreadDetail) core.Node {
+	return nil
+}

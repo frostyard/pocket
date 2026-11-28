@@ -113,3 +113,5 @@ func (a *App) agentPane(cx *core.Scope, id string) core.Node { return notPorted(
 func (a *App) inspectorPane(cx *core.Scope) core.Node { return nil }
 
 func (a *App) cheatSheet(cx *core.Scope) core.Node { return nil }
+
+func (a *App) sessionCard(cx *core.Scope, s *pocket.Session) core.Node { return nil }

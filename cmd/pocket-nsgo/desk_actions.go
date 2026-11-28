@@ -6,6 +6,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/frostyard/pocket/internal/pocket"
+	"github.com/nsgo-dev/nsgo/core"
 )
 
 type threadEditor struct {
@@ -91,3 +92,9 @@ func reviewLine(r pocket.DeskReview) string {
 	}
 	return r.Kind + " · " + status + " · reviewer " + r.Reviewer
 }
+
+// The views of this file that are not drawn on NSGo yet (the port's plan).
+
+func (a *App) threadActions(cx *core.Scope, th *pocket.DeskThread) core.Node { return nil }
+
+func (a *App) watchItem(cx *core.Scope, it *inboxItem) core.Node { return nil }

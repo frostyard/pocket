@@ -125,3 +125,5 @@ func calendarRepeat(s pocket.Schedule) bool {
 // The views of this file that are not drawn on NSGo yet (the port's plan).
 
 func (a *App) scheduleDialog(cx *core.Scope) core.Node { return nil }
+
+func (a *App) schedulesSection(cx *core.Scope) core.Node { return nil }

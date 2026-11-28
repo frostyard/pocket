@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/frostyard/pocket/internal/pocket"
+	"github.com/nsgo-dev/nsgo/core"
 )
 
 func reviewOrder(level string) int {
@@ -63,3 +64,7 @@ func (a *App) loadCompletedPlans() {
 		}
 	})
 }
+
+// The views of this file that are not drawn on NSGo yet (the port's plan).
+
+func (a *App) deskExtras(cx *core.Scope, v *pocket.DeskView) core.Node { return nil }

@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/frostyard/pocket/internal/pocket"
+	"github.com/nsgo-dev/nsgo/core"
 )
 
 type coreMemory struct {
@@ -84,3 +85,7 @@ func (a *App) reviewCoreLesson(lesson *pocket.CoreLesson, action string) {
 		a.loadCoreMemory()
 	})
 }
+
+// The views of this file that are not drawn on NSGo yet (the port's plan).
+
+func (a *App) coreMemoryNotice(cx *core.Scope) core.Node { return nil }

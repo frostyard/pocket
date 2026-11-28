@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/frostyard/frostui/workspaceui"
+	"github.com/nsgo-dev/nsgo/core"
 
 	"github.com/frostyard/pocket/internal/pocket"
 )
@@ -292,3 +293,9 @@ func (a *App) putAwaySubagents(shown []pocket.Subagent) {
 	pin.away[a.account][a.current] = newest
 	pin.open = 0
 }
+
+// The views of this file that are not drawn on NSGo yet (the port's plan).
+
+func (a *App) subagentsPin(cx *core.Scope) core.Node { return nil }
+
+func (a *App) parentPin(cx *core.Scope) core.Node { return nil }

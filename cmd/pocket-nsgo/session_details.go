@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/frostyard/pocket/internal/pocket"
+	"github.com/nsgo-dev/nsgo/core"
 )
 
 // sessionDetails belongs to one visit to a session. Replacing its pointer also
@@ -112,3 +113,9 @@ func (a *App) setSessionIdentity(agent string, pin bool) {
 		a.loadSessionIdentity()
 	})
 }
+
+// The views of this file that are not drawn on NSGo yet (the port's plan).
+
+func (a *App) sessionIdentity(cx *core.Scope) core.Node { return nil }
+
+func (a *App) shiftGoalSection(cx *core.Scope) core.Node { return nil }

@@ -182,3 +182,9 @@ func (a *App) lessonCounts(agent string) (approved, waiting int) {
 // The views of this file that are not drawn on NSGo yet (the port's plan).
 
 func (a *App) teamPane(cx *core.Scope) core.Node { return notPorted("teamPane") }
+
+func (a *App) agentAvatar(cx *core.Scope, id string, size core.Points) core.Node { return nil }
+
+func (a *App) lessonCard(cx *core.Scope, agent string, l *pocket.Lesson, showAgent bool) core.Node {
+	return nil
+}

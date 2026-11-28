@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/frostyard/pocket/internal/pocket"
+	"github.com/nsgo-dev/nsgo/core"
 )
 
 type browserWatch struct {
@@ -37,3 +38,7 @@ func (a *App) startBrowserWatch() {
 // pollBrowser reads the browser's state and its next frame (not ported
 // yet: the NSGo client shows no frames).
 func (a *App) pollBrowser() {}
+
+// The views of this file that are not drawn on NSGo yet (the port's plan).
+
+func (a *App) browserWatchPane(cx *core.Scope) core.Node { return nil }

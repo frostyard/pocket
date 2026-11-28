@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/frostyard/pocket/internal/pocket"
+	"github.com/nsgo-dev/nsgo/core"
 )
 
 // composer is the message field's state.
@@ -472,3 +473,11 @@ func (a *App) userName(id string) string {
 	}
 	return ""
 }
+
+// The views of this file that are not drawn on NSGo yet (the port's plan).
+
+func (a *App) composerView(cx *core.Scope) core.Node { return nil }
+
+func (a *App) approvalsDock(cx *core.Scope) core.Node { return nil }
+
+func (a *App) modelChip(cx *core.Scope) core.Node { return nil }

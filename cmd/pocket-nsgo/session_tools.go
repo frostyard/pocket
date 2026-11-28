@@ -152,3 +152,5 @@ func (a *App) findMatches() []int {
 func (a *App) sessionToolsMenu(cx *core.Scope) core.Node { return nil }
 
 func (a *App) confirmNewContext() {}
+
+func (a *App) findBar(cx *core.Scope) core.Node { return nil }
