@@ -356,8 +356,8 @@ func (a *App) moveInbox(step int) {
 const (
 	// inboxWidth is the Inbox's reading width.
 	inboxWidth = 880
-	// avatarSize is an agent's avatar on a card's first line.
-	avatarSize core.Points = 22
+	// cardAvatarSize is an agent's avatar on a card's first line.
+	cardAvatarSize core.Points = 22
 	// contextAvatarSize is an agent's avatar at the head of the right panel.
 	contextAvatarSize core.Points = 32
 	// eventClockWidth is the column of an event's time.
@@ -602,7 +602,7 @@ func (a *App) fullItem(cx *core.Scope, key string) core.Node {
 func (a *App) cardHead(cx *core.Scope, agent, title, when string) core.Node {
 	var kids []core.Node
 	if agent != "" {
-		kids = append(kids, a.agentAvatar(cx, agent, avatarSize))
+		kids = append(kids, a.agentAvatar(cx, agent, cardAvatarSize))
 	}
 	kids = append(kids, lineText(title, ui.TypeLabel))
 	if when != "" {
@@ -629,7 +629,7 @@ func threadHeadOf(t *pocket.DeskThread) threadHeading {
 func (a *App) threadHeadOf(cx *core.Scope, h threadHeading) core.Node {
 	var kids []core.Node
 	for _, ag := range h.Agents {
-		kids = append(kids, a.agentAvatar(cx, ag, avatarSize))
+		kids = append(kids, a.agentAvatar(cx, ag, cardAvatarSize))
 	}
 	kids = append(kids, core.Text{Content: h.ID, Style: ui.TypeCode, StyleFunc: ui.Colored(ui.ColorsOf(cx).Muted)}, lineText(h.Title, ui.TypeLabel))
 	if h.Repo != "" {
@@ -866,7 +866,7 @@ func (a *App) readyItem(cx *core.Scope, key string) core.Node {
 	}, func(cx *core.Scope, v readyCard) core.Node {
 		var head []core.Node
 		for _, ag := range v.Agents {
-			head = append(head, a.agentAvatar(cx, ag, avatarSize))
+			head = append(head, a.agentAvatar(cx, ag, cardAvatarSize))
 		}
 		if v.Level != "" {
 			head = append(head, pill(v.Level, levelTone(v.Level)))
@@ -1275,7 +1275,7 @@ func (a *App) threadDetails(cx *core.Scope, v threadView) core.Node {
 	if len(v.Reports) > 0 {
 		var rows []core.Node
 		for _, r := range v.Reports {
-			rows = append(rows, a.reportRow(cx, r))
+			rows = append(rows, a.threadReportRow(cx, r))
 		}
 		add("Reports", strconv.Itoa(v.ReportCount), rows...)
 	}
@@ -1298,8 +1298,8 @@ func (a *App) threadDetails(cx *core.Scope, v threadView) core.Node {
 	return stack(kids...)
 }
 
-// reportRow is a report's quiet line that opens to show it.
-func (a *App) reportRow(cx *core.Scope, r threadReport) core.Node {
+// threadReportRow is a report's quiet line that opens to show it.
+func (a *App) threadReportRow(cx *core.Scope, r threadReport) core.Node {
 	open := follow(a, func() bool { return a.tr.open[r.Key] })
 	return ui.Collapsible{Open: open, OnOpenChange: func(o bool) {
 		if a.tr.open == nil {
