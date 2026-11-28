@@ -95,6 +95,8 @@ type DeskWatchMachine struct {
 	Text   string `json:"text"`
 	Head   string `json:"head,omitempty"`
 	At     Millis `json:"at"`
+	// Key is the sweep's key of this assessment.
+	Key string `json:"key,omitempty"`
 }
 
 // DeskThread is one delegation, plan or found piece of work.
@@ -118,8 +120,11 @@ type DeskThread struct {
 		At   Millis `json:"at"`
 		Text string `json:"text"`
 	} `json:"events"`
-	Supervisor int        `json:"supervisor,omitempty"`
-	HasSession bool       `json:"hasSession"`
+	Supervisor int  `json:"supervisor,omitempty"`
+	HasSession bool `json:"hasSession"`
+	// HasAddress says the thread has an address: the server resolves its
+	// session id.
+	HasAddress bool       `json:"hasAddress"`
 	Session    *int       `json:"session,omitempty"`
 	Watch      *DeskWatch `json:"watch,omitempty"`
 	Asleep     bool       `json:"asleep"`
@@ -129,6 +134,15 @@ type DeskThread struct {
 		By      string `json:"by"`
 		Outcome string `json:"outcome,omitempty"`
 	} `json:"closed,omitempty"`
+	// Queued are the wake-ups the Desk decided and has not sent yet, 1
+	// line each (desk.ts queuedWakes); absent when there is none.
+	Queued []string `json:"queued,omitempty"`
+	// Issues are the refs of the queued issues the thread works on
+	// ("owner/name#12").
+	Issues []string `json:"issues,omitempty"`
+	// IssuesOpen are the issues that stay open after a PR of the thread
+	// merged, in the Desk's words.
+	IssuesOpen []string `json:"issuesOpen,omitempty"`
 }
 
 // Group places a thread in the Desk's lists, as the web page does.
@@ -174,13 +188,54 @@ type ReadyPR struct {
 
 // PlanRow is a plan in the Desk's list.
 type PlanRow struct {
-	ID      string   `json:"id"`
-	Title   string   `json:"title"`
-	State   string   `json:"state"`
-	Lead    string   `json:"lead"`
-	Asks    int      `json:"asks"`
-	Waiting []string `json:"waiting"`
-	Session int      `json:"session,omitempty"`
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	State string `json:"state"`
+	Lead  string `json:"lead"`
+	// Rev is the plan's revision, 7 characters.
+	Rev  string `json:"rev,omitempty"`
+	Asks int    `json:"asks"`
+	// Graph is the plan's newest task graph; nil before the first one.
+	Graph   *PlanRowGraph `json:"graph,omitempty"`
+	Waiting []string      `json:"waiting"`
+	Session int           `json:"session,omitempty"`
+}
+
+// PlanRowGraph is a plan row's newest task graph: its version, its state
+// (draft, approved, superseded) and how many tasks it has.
+type PlanRowGraph struct {
+	Version int    `json:"version"`
+	State   string `json:"state"`
+	Tasks   int    `json:"tasks"`
+}
+
+// PlanSession is a plan whose thread has a planning session (open, done
+// or dropped).
+type PlanSession struct {
+	Plan    string `json:"plan"`
+	Session int    `json:"session"`
+}
+
+// GitHubView is the Desk's last GitHub read (desk.ts githubView): when,
+// whether it worked and why not, the roster names it skipped, the refs
+// GitHub lacks, the parts it cut short, and the PR links no read gave
+// facts for in more than 30 minutes.
+type GitHubView struct {
+	At         Millis       `json:"at"`
+	OK         bool         `json:"ok"`
+	Error      string       `json:"error,omitempty"`
+	Skipped    []string     `json:"skipped,omitempty"`
+	Missing    []string     `json:"missing,omitempty"`
+	Incomplete []string     `json:"incomplete,omitempty"`
+	Unread     []UnreadLink `json:"unread,omitempty"`
+}
+
+// UnreadLink is a PR link no read gave facts for: its thread, its ref,
+// and for how long, in milliseconds.
+type UnreadLink struct {
+	Thread string `json:"thread"`
+	Ref    string `json:"ref"`
+	Age    int64  `json:"age"`
 }
 
 // DeskView is GET threads: the whole Desk.
@@ -196,20 +251,21 @@ type DeskView struct {
 		Grants  int  `json:"grants"`
 		Waiting int  `json:"waiting"`
 	} `json:"cap"`
-	Ready     []ReadyPR      `json:"ready"`
-	Plans     []PlanRow      `json:"plans"`
-	PlansDone int            `json:"plansDone"`
-	Others    map[string]int `json:"others"`
-	GitHub    *struct {
-		OK    bool   `json:"ok"`
-		Error string `json:"error,omitempty"`
-	} `json:"github"`
-	Counts struct {
+	Ready []ReadyPR `json:"ready"`
+	Plans []PlanRow `json:"plans"`
+	// PlanSessions are every plan whose thread has a planning session,
+	// oldest first.
+	PlanSessions []PlanSession  `json:"planSessions,omitempty"`
+	PlansDone    int            `json:"plansDone"`
+	Others       map[string]int `json:"others"`
+	GitHub       *GitHubView    `json:"github"`
+	Counts       struct {
 		Open     int `json:"open"`
 		Brian    int `json:"brian"`
 		Agent    int `json:"agent"`
 		Odrade   int `json:"odrade"`
 		Reviewer int `json:"reviewer"`
+		None     int `json:"none"`
 		Stale    int `json:"stale"`
 		Parked   int `json:"parked"`
 		Watching int `json:"watching"`
@@ -233,7 +289,9 @@ func (c *Client) Desk(ctx context.Context) (view *DeskView, ok bool, err error) 
 
 // DeskThreadDetail is GET threads/:id.
 type DeskThreadDetail struct {
-	Thread  DeskThread `json:"thread"`
+	Thread DeskThread `json:"thread"`
+	// GitHub is the Desk's last GitHub read; nil before any read.
+	GitHub  *GitHubView `json:"github"`
 	Reports []struct {
 		At   Millis `json:"at"`
 		From string `json:"from"`
@@ -305,13 +363,22 @@ func (c *Client) DeskSeen(ctx context.Context) error {
 // MetricsView is the part of the dashboard's metrics Pocket shows.
 type MetricsView struct {
 	Completion struct {
-		Rate        *float64 `json:"rate"`
-		Success     int      `json:"success"`
-		Completed   int      `json:"completed"`
-		Verified    int      `json:"verified"`
-		Abandoned   int      `json:"abandoned"`
-		Failed      int      `json:"failed"`
-		Denominator int      `json:"denominator"`
+		Rate *float64 `json:"rate"`
+		// Flag says why Rate is null ("No eligible closures").
+		Flag        string `json:"flag,omitempty"`
+		Success     int    `json:"success"`
+		Completed   int    `json:"completed"`
+		Verified    int    `json:"verified"`
+		Abandoned   int    `json:"abandoned"`
+		Failed      int    `json:"failed"`
+		Denominator int    `json:"denominator"`
+		Excluded    struct {
+			Dropped int `json:"dropped"`
+			Frozen  int `json:"frozen"`
+			Unknown int `json:"unknown"`
+		} `json:"excluded"`
+		// Undated counts closed delivery threads with no valid close time.
+		Undated int `json:"undated"`
 	} `json:"completion"`
 	Velocity struct {
 		PerWeek   *float64 `json:"perWeek"`
@@ -320,12 +387,16 @@ type MetricsView struct {
 	CycleTime struct {
 		MedianMs *float64 `json:"medianMs"`
 		Samples  int      `json:"samples"`
+		// ExcludedTimestamps counts successes with no valid start time,
+		// or a close before the start.
+		ExcludedTimestamps int `json:"excludedTimestamps"`
 	} `json:"cycleTime"`
 	Workload struct {
-		Total    int `json:"total"`
-		Starting int `json:"starting"`
-		Open     int `json:"open"`
-		Parked   int `json:"parked"`
+		Label    string `json:"label,omitempty"` // "now"
+		Total    int    `json:"total"`
+		Starting int    `json:"starting"`
+		Open     int    `json:"open"`
+		Parked   int    `json:"parked"`
 	} `json:"workload"`
 	PRs struct {
 		Created        int `json:"created"`
@@ -333,21 +404,143 @@ type MetricsView struct {
 		ClosedUnmerged int `json:"closedUnmerged"`
 		OpenNow        int `json:"openNow"`
 		Tracked        int `json:"tracked"`
+		Excluded       struct {
+			Window  int `json:"window"`
+			Missing int `json:"missing"`
+			Frozen  int `json:"frozen"`
+		} `json:"excluded"`
+		Coverage struct {
+			Unread  int `json:"unread"`
+			Errored int `json:"errored"`
+			Gaps    int `json:"gaps"`
+		} `json:"coverage"`
 	} `json:"prs"`
-	Usage struct {
-		State       string   `json:"state"`
-		Input       *float64 `json:"input"`
-		Output      *float64 `json:"output"`
-		CacheRead   *float64 `json:"cacheRead"`
-		TotalTokens *float64 `json:"totalTokens"`
-		Cost        *float64 `json:"cost"`
-		Sessions    int      `json:"sessions"`
-	} `json:"usage"`
+	Usage       UsageMetrics `json:"usage"`
 	TimeToSolve struct {
 		MedianMs *float64 `json:"medianMs"`
 		P90Ms    *float64 `json:"p90Ms"`
 		Count    int      `json:"count"`
+		// Flag says why the times are null ("No eligible resolved issues").
+		Flag string `json:"flag,omitempty"`
+		// NowUnresolved counts issues open now, or reopened: not samples.
+		NowUnresolved int `json:"nowUnresolved"`
+		// Dated.Invalid counts merges in the range with no valid duration.
+		Dated struct {
+			Invalid int `json:"invalid"`
+		} `json:"dated"`
+		// Undated counts issues whose relation to the range is unknown, by
+		// reason: not-planned, no-resolving-pr, ambiguous, incomplete,
+		// missing, inaccessible, invalid, no-resolution, unread.
+		Undated map[string]int `json:"undated,omitempty"`
 	} `json:"timeToSolve"`
+	Population Population `json:"population"`
+}
+
+// UsageMetrics is a scope's model use (_desk-metrics.ts UsageMetrics). The
+// range sums are null when the scope's usage is unknown.
+type UsageMetrics struct {
+	State              string   `json:"state"` // complete, partial, unknown, none
+	Entries            *float64 `json:"entries"`
+	Input              *float64 `json:"input"`
+	Output             *float64 `json:"output"`
+	CacheRead          *float64 `json:"cacheRead"`
+	CacheWrite         *float64 `json:"cacheWrite"`
+	TotalTokens        *float64 `json:"totalTokens"`
+	Cost               *float64 `json:"cost"`
+	CostEntries        *float64 `json:"costEntries"`
+	ZeroCostEntries    *float64 `json:"zeroCostEntries"`
+	UnknownCostEntries *float64 `json:"unknownCostEntries"`
+	// SessionStates counts the counted sessions by their own knowledge.
+	SessionStates struct {
+		Complete int `json:"complete"`
+		Partial  int `json:"partial"`
+		Unknown  int `json:"unknown"`
+	} `json:"sessionStates"`
+	Sessions int `json:"sessions"`
+	// Excluded counts the sessions that do not count.
+	Excluded struct {
+		Shared   int `json:"shared"`
+		Unlinked int `json:"unlinked"`
+	} `json:"excluded"`
+	// Missing counts counted sessions whose conversation is gone.
+	Missing int `json:"missing"`
+	// Unattributed counts counted sessions with no repository, by reason.
+	Unattributed struct {
+		NoRepo     int `json:"noRepo"`
+		Conflict   int `json:"conflict"`
+		Unassigned int `json:"unassigned"`
+	} `json:"unattributed"`
+	// Skipped sums the entries not counted, or subsets not valid.
+	Skipped struct {
+		Inherited    int `json:"inherited"`
+		Imported     int `json:"imported"`
+		Malformed    int `json:"malformed"`
+		Reasoning    int `json:"reasoning"`
+		CacheWrite1h int `json:"cacheWrite1h"`
+	} `json:"skipped"`
+	// Residuals counts the counted sessions by their residual state.
+	Residuals struct {
+		Settled     int `json:"settled"`
+		Pending     int `json:"pending"`
+		Mismatch    int `json:"mismatch"`
+		Unavailable int `json:"unavailable"`
+		Absent      int `json:"absent"`
+	} `json:"residuals"`
+	// Undated is the use outside the range totals: with no date, and the
+	// settled compaction residuals (nil when none: unknown, not 0).
+	Undated struct {
+		Counters UsageSum `json:"counters"`
+		Residual *struct {
+			Sessions int `json:"sessions"`
+			Counters struct {
+				Input       float64 `json:"input"`
+				Output      float64 `json:"output"`
+				CacheRead   float64 `json:"cacheRead"`
+				CacheWrite  float64 `json:"cacheWrite"`
+				TotalTokens float64 `json:"totalTokens"`
+				Cost        float64 `json:"cost"`
+			} `json:"counters"`
+		} `json:"residual"`
+	} `json:"undated"`
+}
+
+// UsageSum is a sum of model use; Cost is nil when no entry reported one.
+type UsageSum struct {
+	Entries            int      `json:"entries"`
+	Input              float64  `json:"input"`
+	Output             float64  `json:"output"`
+	CacheRead          float64  `json:"cacheRead"`
+	CacheWrite         float64  `json:"cacheWrite"`
+	TotalTokens        float64  `json:"totalTokens"`
+	Cost               *float64 `json:"cost"`
+	CostEntries        int      `json:"costEntries"`
+	ZeroCostEntries    int      `json:"zeroCostEntries"`
+	UnknownCostEntries int      `json:"unknownCostEntries"`
+}
+
+// Population is which threads a scope counts (_desk-metrics.ts Population).
+type Population struct {
+	Delivery     int `json:"delivery"`
+	Coordinators int `json:"coordinators"`
+	Excluded     struct {
+		AskOnly int `json:"askOnly"`
+		NoWork  int `json:"noWork"`
+	} `json:"excluded"`
+	// Gone counts threads gone from the Desk: their facts still count.
+	Gone int `json:"gone"`
+}
+
+// SourceView is the state of 1 of the dashboard's sources. Status is ok,
+// stale, failed, partial or never; Kind is auth, rate, network, partial
+// or other.
+type SourceView struct {
+	Status     string  `json:"status"`
+	At         *Millis `json:"at"`
+	OK         *bool   `json:"ok"`
+	Kind       string  `json:"kind"`
+	Error      string  `json:"error"`
+	LastGoodAt *Millis `json:"lastGoodAt"`
+	CheckedAt  *Millis `json:"checkedAt"`
 }
 
 // Dashboard is the Desk's delivery numbers over a range.
@@ -358,8 +551,32 @@ type Dashboard struct {
 		Repos  []string `json:"repos"`
 	} `json:"choices"`
 	Coverage struct {
-		Status      string `json:"status"`
-		BoundaryDay string `json:"boundaryDay"`
+		Status        string  `json:"status"`
+		Boundary      *Millis `json:"boundary"`
+		BoundaryDay   string  `json:"boundaryDay"`
+		InitializedAt *Millis `json:"initializedAt"`
+		Sources       struct {
+			Threads SourceView `json:"threads"`
+			GitHub  struct {
+				SourceView
+				BackoffUntil *Millis `json:"backoffUntil"`
+			} `json:"github"`
+			Usage SourceView `json:"usage"`
+		} `json:"sources"`
+		Progress struct {
+			GitHub struct {
+				Pending  *int  `json:"pending"`
+				Complete *bool `json:"complete"`
+				// Overdue counts tracked refs whose next read is overdue.
+				Overdue int `json:"overdue"`
+			} `json:"github"`
+			Usage struct {
+				Pending           *int  `json:"pending"`
+				Complete          *bool `json:"complete"`
+				LedgerUnavailable *int  `json:"ledgerUnavailable"`
+			} `json:"usage"`
+		} `json:"progress"`
+		Population  Population `json:"population"`
 		Limitations []struct {
 			Code string `json:"code"`
 			Text string `json:"text"`
@@ -368,7 +585,22 @@ type Dashboard struct {
 	Range struct {
 		From string `json:"from"`
 		To   string `json:"to"`
+		// DayStart is midnight UTC of From; Start the effective start (the
+		// recovery boundary when later); End the exclusive end.
+		DayStart     Millis `json:"dayStart,omitempty"`
+		Start        Millis `json:"start,omitempty"`
+		End          Millis `json:"end,omitempty"`
+		Days         int    `json:"days,omitempty"`
+		PartialToday bool   `json:"partialToday,omitempty"`
+		Clamped      bool   `json:"clamped,omitempty"`
 	} `json:"range"`
+	// Scope is the dashboard's scope: kind all, owner (Owner) or repo
+	// (Owner and Repo).
+	Scope struct {
+		Kind  string `json:"kind"`
+		Owner string `json:"owner,omitempty"`
+		Repo  string `json:"repo,omitempty"`
+	} `json:"scope"`
 	Totals MetricsView `json:"totals"`
 	Daily  []struct {
 		Day       string `json:"day"`
@@ -380,6 +612,9 @@ type Dashboard struct {
 			Owner   string      `json:"owner"`
 			Metrics MetricsView `json:"metrics"`
 		} `json:"owners"`
+		// Unattributed is the numbers of the records with no repository;
+		// nil when there are none.
+		Unattributed *MetricsView `json:"unattributed"`
 	} `json:"rows"`
 	// Meter is the Desk's subscription meter (pi-pocket-team's `MeterView`);
 	// nil when the server sends none.
@@ -588,6 +823,32 @@ type BoardRow struct {
 	Next        string `json:"next,omitempty"`
 	ThreadState string `json:"threadState,omitempty"`
 	ShiftEnded  bool   `json:"shiftEnded,omitempty"`
+	// StartAt and UntilAt are the times the pick bound the row's start and
+	// until to; 0 before a pick.
+	StartAt Millis `json:"startAt,omitempty"`
+	UntilAt Millis `json:"untilAt,omitempty"`
+	// Attempts are the row's start attempts, oldest first.
+	Attempts []BoardAttempt `json:"attempts,omitempty"`
+	// Held is the meter's hold of a waiting row: its reason, and when that
+	// reason was first seen; nil when the row is not held.
+	Held *BoardHeld `json:"held,omitempty"`
+}
+
+// BoardAttempt is 1 start attempt of a board row. Outcome (started, cap,
+// refused, unknown) is empty while the attempt is in flight.
+type BoardAttempt struct {
+	N       int    `json:"n"`
+	At      Millis `json:"at"`
+	Outcome string `json:"outcome,omitempty"`
+	Thread  string `json:"thread,omitempty"`
+	Error   string `json:"error,omitempty"`
+	Minutes *int   `json:"minutes,omitempty"`
+}
+
+// BoardHeld is why the meter holds a board row.
+type BoardHeld struct {
+	Reason string `json:"reason"`
+	At     Millis `json:"at"`
 }
 
 // Board is the goal board of one supervisor.
@@ -679,20 +940,40 @@ type DeskIssues struct {
 	Error string        `json:"error"`
 	At    Millis        `json:"at"`
 	Items []QueuedIssue `json:"items"`
+	// Incomplete are the parts of the queue read that are not complete,
+	// in short lines.
+	Incomplete []string `json:"incomplete,omitempty"`
+	// Ignored are the signals that do not count.
+	Ignored []IgnoredIssue `json:"ignored,omitempty"`
+}
+
+// IgnoredIssue is a queue signal that does not count: who made it
+// ("unknown" when not known), and when.
+type IgnoredIssue struct {
+	Ref    string `json:"ref"`
+	Signal string `json:"signal"`
+	Actor  string `json:"actor"`
+	At     Millis `json:"at"`
 }
 
 type QueuedIssue struct {
-	Ref        string   `json:"ref"`
-	Title      string   `json:"title"`
-	URL        string   `json:"url"`
-	Urgent     bool     `json:"urgent"`
-	Agent      string   `json:"agent"`
-	Owners     []string `json:"owners"`
-	Names      []string `json:"names"`
-	By         string   `json:"by"`
+	Ref    string   `json:"ref"`
+	Title  string   `json:"title"`
+	URL    string   `json:"url"`
+	Urgent bool     `json:"urgent"`
+	Agent  string   `json:"agent"`
+	Owners []string `json:"owners"`
+	// Signal is the newest counted signal: "label" or "assigned".
+	Signal string   `json:"signal,omitempty"`
+	Names  []string `json:"names"`
+	By     string   `json:"by"`
+	// At is when By made the newest counted signal.
+	At         Millis   `json:"at,omitempty"`
 	FixedBy    []string `json:"fixedBy"`
 	Unverified bool     `json:"unverified"`
-	Threads    []struct {
+	// Parts counts the merged PRs that did only a part of the issue.
+	Parts   int `json:"parts,omitempty"`
+	Threads []struct {
 		ID   string `json:"id"`
 		Word string `json:"word"`
 	} `json:"threads"`

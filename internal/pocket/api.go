@@ -172,6 +172,9 @@ type Supervisor struct {
 	Asks           int    `json:"asks"`
 	Reason         string `json:"reason"`
 	Text           string `json:"text"`
+	// Archived says the supervisor's session is archived: no live one
+	// was bound.
+	Archived bool `json:"archived,omitempty"`
 }
 
 // TeamSupervisor finds the supervisor's session.

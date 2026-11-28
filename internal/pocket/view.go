@@ -1,6 +1,7 @@
 package pocket
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"unicode/utf16"
@@ -28,6 +29,14 @@ type View struct {
 	Plan         Plan
 	Inbox        []QueueRow
 	Branch       *Branch
+	// Artifacts and ArtifactsEnded are the session's artifacts, and when
+	// each ended.
+	Artifacts      []ViewArtifact
+	ArtifactsEnded map[string]Millis
+	// Watch is the session's PR watch; nil for none.
+	Watch *PRWatch
+	// SubagentsHeld is why subagents' reports wait; empty when none do.
+	SubagentsHeld string
 	// Rev counts changes to Entries or Order, so views built from them
 	// know when to build again.
 	Rev int
@@ -119,6 +128,29 @@ func (v *View) Apply(u *ViewUpdate) error {
 	}
 	if u.Inbox != nil {
 		v.Inbox = *u.Inbox
+	}
+	if u.Artifacts != nil {
+		v.Artifacts = *u.Artifacts
+	}
+	if u.ArtifactsEnded != nil {
+		v.ArtifactsEnded = *u.ArtifactsEnded
+	}
+	if u.Watch != nil {
+		// null is no watch; a field of another shape inside it leaves that
+		// field empty and keeps the rest, as Decode does.
+		var w *PRWatch
+		if t := bytes.TrimSpace(u.Watch); len(t) > 0 && t[0] == '{' {
+			w = &PRWatch{}
+			_ = json.Unmarshal(t, w)
+		}
+		v.Watch = w
+	}
+	if u.SubagentsHeld != nil {
+		var held string
+		if json.Unmarshal(u.SubagentsHeld, &held) != nil {
+			held = "" // null, or a shape this client does not read
+		}
+		v.SubagentsHeld = held
 	}
 	if u.Branch != nil {
 		var b *Branch
