@@ -1,4 +1,4 @@
-.PHONY: verify verify-static verify-template check ci fmt lint lint-version-check test race cross tidy corrections-base build run app dev install uninstall linux-only refresh-desktop snapshot live
+.PHONY: verify verify-static verify-template check ci fmt lint lint-version-check test race cross tidy corrections-base build run app dev install uninstall linux-only refresh-desktop snapshot live nsgo-build nsgo-run nsgo-test nsgo-app nsgo-live nsgo-pictures
 
 GOCMD ?= go
 
@@ -22,6 +22,13 @@ NODE_MAJOR := $(shell node -p "process.versions.node.split('.')[0]" 2>/dev/null)
 # The GOOS/GOARCH pairs Pocket builds for. make cross builds and vets each
 # pair; make ci runs make cross, so CI's verify job checks every pair.
 CROSS_TARGETS ?= linux/amd64 linux/arm64 windows/amd64 windows/arm64 darwin/amd64 darwin/arm64
+
+# The NSGo client (docs/adr/0012-port-the-window-to-nsgo-on-the-shared-kit.md):
+# a module of its own, as frostmail's is, so that the root module requires
+# no NSGo and the NSGo module neither MyGo nor frostui's root module.
+NSGO_DIR := cmd/pocket-nsgo
+# The pairs the NSGo client builds for: NSGo's desktops.
+NSGO_TARGETS ?= linux/amd64 linux/arm64 windows/amd64 windows/arm64 darwin/amd64 darwin/arm64
 
 # Where make snapshot and make live write the views as PNGs.
 SNAPSHOT_DIR ?= build/snapshots
@@ -51,13 +58,16 @@ fmt:
 
 tidy:
 	$(GOCMD) mod tidy
+	cd $(NSGO_DIR) && $(GOCMD) mod tidy
 
 test:
 	$(HEADLESS) CGO_ENABLED=$(CGO_ENABLED) $(GOCMD) test ./...
+	$(MAKE) --no-print-directory nsgo-test
 
 # The race detector needs CGO and a C compiler.
 race:
 	$(HEADLESS) CGO_ENABLED=1 $(GOCMD) test -race -short ./...
+	cd $(NSGO_DIR) && $(HEADLESS) CGO_ENABLED=1 $(GOCMD) test -race -short ./...
 
 # Build and vet every package, tests included, for each target.
 cross:
@@ -67,6 +77,12 @@ cross:
 		GOOS=$$goos GOARCH=$$goarch CGO_ENABLED=0 $(GOCMD) build ./... || exit 1; \
 		GOOS=$$goos GOARCH=$$goarch CGO_ENABLED=0 $(GOCMD) vet ./... || exit 1; \
 	done
+	@for target in $(NSGO_TARGETS); do \
+		goos=$${target%/*}; goarch=$${target#*/}; \
+		echo "==> cross (NSGo client): $$goos/$$goarch"; \
+		(cd $(NSGO_DIR) && GOOS=$$goos GOARCH=$$goarch CGO_ENABLED=0 $(GOCMD) build ./... && \
+			GOOS=$$goos GOARCH=$$goarch CGO_ENABLED=0 $(GOCMD) vet ./...) || exit 1; \
+	done
 
 # Lint (fails when the mise.toml pin is missing or the installed release
 # differs), as the host and as macOS and Windows, which Pocket ships to.
@@ -75,6 +91,9 @@ lint:
 	CGO_ENABLED=$(CGO_ENABLED) golangci-lint run
 	GOOS=darwin GOARCH=arm64 CGO_ENABLED=$(CGO_ENABLED) golangci-lint run
 	GOOS=windows GOARCH=amd64 CGO_ENABLED=$(CGO_ENABLED) golangci-lint run
+	cd $(NSGO_DIR) && CGO_ENABLED=$(CGO_ENABLED) golangci-lint run --config $(CURDIR)/.golangci.yml
+	cd $(NSGO_DIR) && GOOS=darwin GOARCH=arm64 CGO_ENABLED=$(CGO_ENABLED) golangci-lint run --config $(CURDIR)/.golangci.yml
+	cd $(NSGO_DIR) && GOOS=windows GOARCH=amd64 CGO_ENABLED=$(CGO_ENABLED) golangci-lint run --config $(CURDIR)/.golangci.yml
 
 # Fail unless the installed golangci-lint is the mise.toml pin and was built
 # with a Go no older than go.mod's go line
@@ -105,8 +124,10 @@ verify-template:
 verify-static:
 	@echo "==> verify: go.mod is tidy"
 	$(GOCMD) mod tidy -diff
+	cd $(NSGO_DIR) && $(GOCMD) mod tidy -diff
 	@echo "==> verify: go vet"
 	CGO_ENABLED=$(CGO_ENABLED) $(GOCMD) vet ./...
+	cd $(NSGO_DIR) && CGO_ENABLED=$(CGO_ENABLED) $(GOCMD) vet ./...
 	@echo "==> verify: mygo vet (native UI build lifetimes)"
 	$(GOCMD) tool mygo vet .
 	@echo "==> verify: gofmt"
@@ -234,3 +255,34 @@ snapshot:
 live:
 	@mkdir -p $(SNAPSHOT_DIR)
 	POCKET_SNAPSHOT_DIR=$(abspath $(SNAPSHOT_DIR)) $(HEADLESS) CGO_ENABLED=$(CGO_ENABLED) $(GOCMD) test ./internal/app -run 'TestLive' -count=1 -v
+
+# The NSGo client (cmd/pocket-nsgo). Its tests run headless on nsgotest,
+# with no display.
+nsgo-test:
+	cd $(NSGO_DIR) && $(HEADLESS) CGO_ENABLED=$(CGO_ENABLED) $(GOCMD) test ./...
+
+# Build the NSGo client for this machine into build/pocket-nsgo, with the
+# app's identity from nsgo.yaml.
+nsgo-build:
+	scripts/build-nsgo-native.sh build/pocket-nsgo
+
+# Run the NSGo client with NSGo's dev tool, which brings the terminal's
+# library and the app's identity.
+nsgo-run:
+	cd $(NSGO_DIR) && $(GOCMD) tool nsgo dev
+
+# Package the NSGo client for this machine, with its installers, into
+# build/nsgo.
+nsgo-app:
+	cd $(NSGO_DIR) && $(GOCMD) tool nsgo build -output $(CURDIR)/build/nsgo
+
+# The NSGo client's suite in a real Linux window, under Xvfb, and its kept
+# pictures taken again (cmd/pocket-nsgo/comparison/linux).
+NSGO_LIVE = env -u WAYLAND_DISPLAY GDK_BACKEND=x11 XDG_SESSION_TYPE=x11 \
+	xvfb-run -a -s "-screen 0 1600x1200x24" $(GOCMD) tool nsgo test -target linux
+nsgo-live:
+	@command -v xvfb-run >/dev/null 2>&1 || { echo "make nsgo-live needs xvfb-run (the xvfb package)"; exit 1; }
+	cd $(NSGO_DIR) && $(NSGO_LIVE) .
+nsgo-pictures:
+	@command -v xvfb-run >/dev/null 2>&1 || { echo "make nsgo-pictures needs xvfb-run (the xvfb package)"; exit 1; }
+	cd $(NSGO_DIR) && $(NSGO_LIVE) -run '^TestPictures' -screenshots comparison/linux .
