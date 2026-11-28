@@ -5,6 +5,10 @@ import (
 	"math"
 	"strings"
 
+	"github.com/frostyard/frostui/workspaceui"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/ui"
+
 	"github.com/frostyard/pocket/internal/pocket"
 )
 
@@ -78,4 +82,48 @@ func agentMoney(usd float64) string {
 		return fmt.Sprintf("$%.2f", usd)
 	}
 	return wholeDollars(usd)
+}
+
+// agentCostView is the Cost by agent card's rows and notes, a plain
+// value.
+type agentCostView struct {
+	Rows    []agentCostRow
+	Partial bool
+	Pending int
+}
+
+// agentCostCard is the Cost by agent card: each agent's list price today
+// and over 7 days, its tokens, and its split by provider and model.
+func (a *App) agentCostCard(cx *core.Scope, v agentCostView) core.Node {
+	colors := ui.ColorsOf(cx)
+	cell := func(text string, width core.Points) core.Node {
+		return core.Text{Content: text, MaxLines: 1, Style: ui.TypeCaption.Merge(core.Style{Width: core.Pt(width), FlexShrink: 0}), StyleFunc: ui.Colored(colors.Muted)}
+	}
+	var out []core.Node
+	if len(v.Rows) == 0 {
+		out = append(out, muted(cx, "No model use in the last 7 days."))
+	}
+	for _, r := range v.Rows {
+		item := []core.Node{core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceM}, Children: []core.Node{
+			core.Text{Content: r.Label, Style: ui.TypeLabel.Merge(core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)})},
+			cell(r.Today, costColumn), cell(r.Days7, costColumn), cell(r.Tokens, tokenColumn),
+		}}}
+		if r.Providers != "" {
+			item = append(item, muted(cx, r.Providers))
+		}
+		if r.Models != "" {
+			item = append(item, core.Text{Content: r.Models, Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Faint)})
+		}
+		out = append(out, core.View{TestID: "agent-cost-" + r.Kind + "-" + r.Label, Style: core.Style{Gap: workspaceui.SpaceXS}, Children: item})
+	}
+	if v.Partial {
+		out = append(out, muted(cx, "7-day costs (partial): the Desk's ledger does not cover 7 days yet."))
+	}
+	if v.Pending > 0 {
+		out = append(out, muted(cx, plural(v.Pending, "conversation", "conversations")+" not attributed yet."))
+	}
+	out = append(out, muted(cx, agentCostNote))
+	return stack(motionSection(cx, nil, "Cost by agent", fmt.Sprint(len(v.Rows))), motionList(cx, []core.Node{
+		core.View{TestID: "agent-cost-card", Style: core.Style{Padding: core.All(workspaceui.SpaceM), Gap: workspaceui.SpaceM}, Children: out},
+	}))
 }

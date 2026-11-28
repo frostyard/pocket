@@ -6,6 +6,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/frostyard/frostui/workspaceui"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/ui"
+
 	"github.com/frostyard/pocket/internal/pocket"
 )
 
@@ -185,4 +189,46 @@ func wholeDollars(usd float64) string {
 		b.WriteRune(r)
 	}
 	return sign + "$" + b.String()
+}
+
+// meterCard is the Subscriptions card: each provider's main window, as
+// a gauge while its reading is fresh, its status otherwise, then the
+// server's lines: its reading, the resets granted and the list price.
+func (a *App) meterCard(cx *core.Scope, rows []meterRow) core.Node {
+	var out []core.Node
+	for _, r := range rows {
+		item := []core.Node{strong(r.Label)}
+		if g := r.Gauge; g != nil {
+			pct := g.Percent
+			variant := ui.MeterAccent
+			switch {
+			case pct >= 90:
+				variant = ui.MeterDanger
+			case pct >= 75:
+				variant = ui.MeterWarn
+			}
+			item = append(item, core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceM}, Children: []core.Node{
+				core.View{Label: g.Label, Role: core.RoleProgressBar, Style: core.Style{Width: core.Pt(meterWidth), FlexShrink: 0}, Children: []core.Node{
+					ui.Meter{Value: func() float64 { return pct / 100 }, Variant: variant},
+				}},
+				core.Text{Content: g.Label, Style: ui.TypeBody.Merge(core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)})},
+			}})
+		} else {
+			item = append(item, body(r.Status))
+		}
+		if r.Line != "" {
+			item = append(item, body(r.Line))
+		}
+		if r.Grants != "" {
+			item = append(item, body(r.Grants))
+		}
+		if r.Ledger != "" {
+			item = append(item, muted(cx, r.Ledger))
+		}
+		out = append(out, core.View{TestID: "meter-" + r.Provider, Style: core.Style{Gap: workspaceui.SpaceXS}, Children: item})
+	}
+	out = append(out, muted(cx, meterNote))
+	return stack(motionSection(cx, nil, "Subscriptions", ""), motionList(cx, []core.Node{
+		core.View{TestID: "meter-card", Style: core.Style{Padding: core.All(workspaceui.SpaceM), Gap: workspaceui.SpaceM}, Children: out},
+	}))
 }
