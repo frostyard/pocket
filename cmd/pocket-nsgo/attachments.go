@@ -7,14 +7,20 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/frostyard/pocket/internal/pocket"
+	"github.com/frostyard/frostui/workspaceui"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/icons/lucide"
+	"github.com/nsgo-dev/nsgo/ui"
+
+	"github.com/frostyard/pocket/internal/pocket"
 )
 
 type composerFile struct {
@@ -375,8 +381,269 @@ func (a *App) pendingQueued() (string, bool) {
 // queue takes its own height, a long one scrolls, and the field stays whole.
 const queueDockHeight = 180
 
-// The views of this file that are not drawn on NSGo yet (the port's plan).
+// pasteAttachments attaches what the person pastes in the field: the files
+// it names, else the files and images it holds. A pasted image with no
+// name of its own is pasted-image.png.
+func (a *App) pasteAttachments(id int, p core.PasteEvent) bool {
+	if !a.canAttach(id) {
+		a.toast("Attachments require a writable local session")
+		return false
+	}
+	if paths := a.droppedPaths(p.URIs); len(paths) > 0 {
+		a.attachFiles(id, paths)
+		return true
+	}
+	took := false
+	for _, f := range p.Files {
+		name := f.Name
+		if name == "" {
+			if f.MIME != "image/png" {
+				continue
+			}
+			name = "pasted-image.png"
+		}
+		data := f.Data
+		a.uploadAttachment(id, name, func() ([]byte, error) { return data, nil })
+		took = true
+	}
+	return took
+}
 
-func (a *App) queueDock(cx *core.Scope) core.Node { return nil }
+// droppedPaths are the local paths of the files a drop or a paste names. A
+// folder keeps its path, so attaching it says why it cannot go; what names
+// no local file is reported.
+func (a *App) droppedPaths(uris []string) []string {
+	var paths []string
+	for _, raw := range uris {
+		f, err := core.FileFromURL(raw)
+		if err == nil && f.Path != "" {
+			paths = append(paths, f.Path)
+			continue
+		}
+		if path, ok := fileURLPath(raw); ok {
+			paths = append(paths, path)
+			continue
+		}
+		if err == nil {
+			err = fmt.Errorf("it is not a local file")
+		}
+		a.toast("Not attached: " + err.Error())
+	}
+	return paths
+}
 
-func (a *App) attachmentChips(cx *core.Scope) core.Node { return nil }
+// fileURLPath is the local path a file: URL names.
+func fileURLPath(raw string) (string, bool) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "file" || u.Path == "" {
+		return "", false
+	}
+	path := u.Path
+	if runtime.GOOS == "windows" && len(path) > 2 && path[0] == '/' && path[2] == ':' {
+		path = path[1:]
+	}
+	return filepath.FromSlash(path), true
+}
+
+// chipShown is one attachment chip: its file's name and how its upload
+// goes.
+type chipShown struct {
+	name, label, err string
+}
+
+// attachmentChips draws the files attached to the draft: each one's name,
+// its upload's progress or failure, and Remove, which cancels an upload
+// still going.
+func (a *App) attachmentChips(cx *core.Scope) core.Node {
+	cp := &a.composer
+	return derive(a, cx, func() []chipShown {
+		var out []chipShown
+		for _, f := range cp.filesFor(a.current) {
+			label := f.name
+			if f.uploading {
+				label += " · uploading…"
+			}
+			if f.err != "" {
+				label += " · upload failed"
+			}
+			out = append(out, chipShown{name: f.name, label: label, err: f.err})
+		}
+		return out
+	}, func(cx *core.Scope, chips []chipShown) core.Node {
+		if len(chips) == 0 {
+			return nil
+		}
+		colors := ui.ColorsOf(cx)
+		files := slices.Clone(cp.filesFor(a.current))
+		id := a.current
+		var nodes []core.Node
+		for i, c := range chips {
+			if i >= len(files) {
+				break
+			}
+			f := files[i]
+			var mark core.Node
+			switch {
+			case f.uploading:
+				mark = ui.Spinner{Label: "Uploading " + c.name}
+			case c.err != "":
+				mark = ui.Icon(lucide.CircleX, dockIcon, colors.Danger)
+			default:
+				mark = ui.Icon(lucide.Paperclip, dockIcon, colors.Muted)
+			}
+			label := caption(c.label)
+			if c.err != "" {
+				label = ui.Tooltip{Text: c.err, Trigger: label}
+			}
+			nodes = append(nodes, core.View{TestID: "attachment-chip", Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceXS,
+				Padding: core.Symmetric(workspaceui.SpaceXS, workspaceui.SpaceS), CornerRadius: ui.RadiusControl},
+				StyleFunc: func() core.Style { return core.Style{Background: colors.Surface()} },
+				Children: []core.Node{mark, label,
+					ui.Button{Text: "Remove", Label: "Remove attachment " + c.name, Variant: ui.ButtonGhost, Size: ui.SizeSmall, OnPress: a.on(func() {
+						if f.cancel != nil {
+							f.cancel()
+						}
+						cp.files[id] = slices.DeleteFunc(cp.files[id], func(each *composerFile) bool { return each == f })
+					})}}})
+		}
+		return wrapRow(nodes...)
+	})
+}
+
+// queueDock shows what waits for Pi above the field, as the web app does: the
+// queued messages, the message being sent, and the held ones.
+func (a *App) queueDock(cx *core.Scope) core.Node {
+	return derive(a, cx, func() bool {
+		if a.view == nil {
+			return false
+		}
+		_, pending := a.pendingQueued()
+		return len(a.view.Inbox) > 0 || len(a.view.Held) > 0 || pending
+	}, func(cx *core.Scope, show bool) core.Node {
+		if !show {
+			return nil
+		}
+		return dock(workspaceui.SpaceS, workspaceui.SpaceS, core.Style{FlexShrink: 0},
+			dockPanel(cx, core.Style{}, core.Scroll{TestID: "queue-dock", Style: core.Style{MaxHeight: core.Pt(queueDockHeight)}, Children: []core.Node{
+				core.View{Style: core.Style{Gap: workspaceui.SpaceXS, MinWidth: core.Pt(0)}, Children: []core.Node{a.queueSection(cx)}}}}))
+	})
+}
+
+// queueShown is what the queue's section draws.
+type queueShown struct {
+	count              int
+	pending, pendingBy string
+	showPending        bool
+	rows               []queuedShown
+	held               []heldShown
+	sendHeld, quiet    bool
+}
+
+// queuedShown is one waiting message and what the person may do with it.
+type queuedShown struct {
+	id             int
+	mode, by, text string
+	edit, withdraw bool
+}
+
+// heldShown is one held message and what the person may do with it.
+type heldShown struct {
+	key, text     string
+	edit, discard bool
+}
+
+// queueSection draws the waiting messages, the one being sent and the
+// held ones, with the controls the person's role and the turns allow.
+func (a *App) queueSection(cx *core.Scope) core.Node {
+	cp := &a.composer
+	return derive(a, cx, func() queueShown {
+		var v queueShown
+		if a.view == nil {
+			return v
+		}
+		v.pending, v.showPending = a.pendingQueued()
+		v.count = len(a.view.Inbox)
+		if v.showPending {
+			v.count++
+			if a.hello != nil {
+				v.pendingBy = a.queuedBy(a.hello.User.ID)
+			}
+		}
+		steer, blocked := a.canSteer(), a.queueBlocked()
+		me := ""
+		if a.hello != nil {
+			me = a.hello.User.ID
+		}
+		for _, q := range a.view.Inbox {
+			v.rows = append(v.rows, queuedShown{id: q.ID, mode: queuedMode(q), by: a.queuedBy(q.By), text: queueRowText(q),
+				edit:     steer && q.By == me && q.Mode != "write" && !blocked,
+				withdraw: steer && (!blocked || q.By == me)})
+		}
+		for _, q := range a.view.Held {
+			v.held = append(v.held, heldShown{key: q.Key, text: strings.TrimSpace(q.Text),
+				edit: steer && q.By == me && !blocked, discard: steer && (!blocked || q.By == me)})
+		}
+		v.sendHeld = steer && !blocked
+		v.quiet = cp.queueBusy
+		return v
+	}, func(cx *core.Scope, v queueShown) core.Node {
+		busy := func() bool { return v.quiet }
+		var out []core.Node
+		if v.count > 0 {
+			out = append(out, muted(cx, queueCount(v.count)))
+			if v.showPending {
+				parts := []core.Node{strong("Sending")}
+				if v.pendingBy != "" {
+					parts = append(parts, caption(v.pendingBy))
+				}
+				parts = append(parts, core.View{Style: ui.FillRest, Children: []core.Node{oneLine(v.pending, ui.TypeCaption)}})
+				out = append(out, core.View{TestID: "queued-pending", Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceS}, Children: parts})
+			}
+			for _, q := range v.rows {
+				head := []core.Node{strong(q.mode)}
+				if q.by != "" {
+					head = append(head, caption(q.by))
+				}
+				head = append(head, core.View{Style: ui.FillRest, Children: []core.Node{oneLine(q.text, ui.TypeCaption)}})
+				parts := []core.Node{row(head...)}
+				var buttons []core.Node
+				if q.edit {
+					buttons = append(buttons, ui.Button{Text: "Edit", Label: fmt.Sprintf("Edit queued %d", q.id), Variant: ui.ButtonSecondary, Size: ui.SizeSmall,
+						Disabled: busy, OnPress: a.on(func() { a.queueAction(q.id, "", "edit") })})
+				}
+				if q.withdraw {
+					buttons = append(buttons, ui.Button{Text: "Withdraw", Label: fmt.Sprintf("Withdraw queued %d", q.id), Variant: ui.ButtonSecondary, Size: ui.SizeSmall,
+						Disabled: busy, OnPress: a.on(func() { a.queueAction(q.id, "", "drop") })})
+				}
+				if len(buttons) > 0 {
+					parts = append(parts, row(buttons...))
+				}
+				out = append(out, core.View{Style: core.Style{Gap: workspaceui.SpaceXS, MinWidth: core.Pt(0)}, Children: parts})
+			}
+		}
+		if len(v.held) > 0 {
+			out = append(out, muted(cx, "Held messages"))
+			if v.sendHeld {
+				out = append(out, row(ui.Button{Text: "Send held messages", Variant: ui.ButtonSecondary, Size: ui.SizeSmall, Disabled: busy,
+					OnPress: a.on(func() { a.queueAction(0, "", "send") })}))
+			}
+			for _, q := range v.held {
+				parts := []core.Node{oneLine(q.text, ui.TypeCaption)}
+				var buttons []core.Node
+				if q.edit {
+					buttons = append(buttons, ui.Button{Text: "Edit", Label: "Edit held " + q.key, Variant: ui.ButtonSecondary, Size: ui.SizeSmall,
+						Disabled: busy, OnPress: a.on(func() { a.queueAction(0, q.key, "edit") })})
+				}
+				if q.discard {
+					buttons = append(buttons, ui.Button{Text: "Discard", Label: "Discard held " + q.key, Variant: ui.ButtonSecondary, Size: ui.SizeSmall,
+						Disabled: busy, OnPress: a.on(func() { a.queueAction(0, q.key, "drop") })})
+				}
+				if len(buttons) > 0 {
+					parts = append(parts, row(buttons...))
+				}
+				out = append(out, core.View{Style: core.Style{Gap: workspaceui.SpaceXS, MinWidth: core.Pt(0)}, Children: parts})
+			}
+		}
+		return core.View{Style: core.Style{Gap: workspaceui.SpaceXS, MinWidth: core.Pt(0)}, Children: out}
+	})
+}

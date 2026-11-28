@@ -8,8 +8,13 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/frostyard/pocket/internal/pocket"
+	"github.com/frostyard/frostui/workspaceui"
+	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/icons/lucide"
+	"github.com/nsgo-dev/nsgo/ui"
+
+	"github.com/frostyard/pocket/internal/pocket"
 )
 
 // composer is the message field's state.
@@ -41,7 +46,11 @@ type composer struct {
 	// queueRecovered are the queued messages already copied into a draft, by
 	// session and queued message, so a retried Edit copies one only once.
 	queueRecovered map[queueKey]string
-
+	// text is the field's text as the view shows it: the draft, kept in a
+	// signal so that the field keeps its focus and caret across the
+	// window's changes. The field writes it and draft at once; a change of
+	// draft by the logic reaches it on the next change of the window.
+	text *core.Signal[string]
 	// sel is the suggestion chosen with the arrows.
 	sel int
 	// prompts are the session's templates and skills, for /.
@@ -462,6 +471,16 @@ func (a *App) answerFirst(allow bool) {
 	}
 }
 
+// callWaits reports whether a call waits in the session for Allow or Deny.
+func (a *App) callWaits() bool {
+	for _, ap := range a.view.Approvals {
+		if ap.Form == nil && !a.composer.answered[ap.ID] {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *App) userName(id string) string {
 	if id == "" || a.hello == nil {
 		return ""
@@ -474,10 +493,681 @@ func (a *App) userName(id string) string {
 	return ""
 }
 
-// The views of this file that are not drawn on NSGo yet (the port's plan).
+// suggestions completes a / command or an @agent at the start of the draft.
+func (a *App) suggestions() []suggestion {
+	d := a.composer.draft
+	if strings.ContainsAny(d, " \n") || len(d) == 0 {
+		return nil
+	}
+	q := strings.ToLower(d[1:])
+	var out []suggestion
+	switch d[0] {
+	case '/':
+		all := slices.Clone(builtins)
+		if a.hello != nil {
+			for _, x := range a.hello.Server.ExtensionCommands {
+				all = append(all, suggestion{insert: "/" + x.Name + " ", title: "/" + x.Name, detail: x.Description, icon: "pocket-sparkle"})
+			}
+		}
+		for _, p := range a.composer.prompts {
+			icon := "text-x-generic"
+			if p.Skill {
+				icon = "pocket-sparkle"
+			}
+			all = append(all, suggestion{insert: "/" + p.Name + " ", title: "/" + p.Name, detail: p.Description, icon: icon})
+		}
+		for _, s := range all {
+			if q == "" || fuzzyMatch(q, strings.TrimPrefix(s.title, "/")) {
+				out = append(out, s)
+			}
+		}
+	case '@':
+		for _, p := range a.team.agents {
+			if q == "" || fuzzyMatch(q, p.ID+" "+p.Name) {
+				detail := "Start a task for " + p.Name
+				if p.Role != "agent" {
+					detail += " (" + p.Role + ")"
+				}
+				out = append(out, suggestion{insert: "@" + p.ID + " ", title: "@" + p.ID, detail: detail, icon: "pocket-agent"})
+			}
+		}
+	}
+	if len(out) > 8 {
+		out = out[:8]
+	}
+	return out
+}
 
-func (a *App) composerView(cx *core.Scope) core.Node { return nil }
+// fuzzyMatch reports whether every rune of query appears in text in order,
+// ignoring case, as the palette matches.
+func fuzzyMatch(query, text string) bool {
+	q := []rune(strings.ToLower(strings.TrimSpace(query)))
+	t := []rune(strings.ToLower(text))
+	qi := 0
+	for ti := 0; ti < len(t) && qi < len(q); ti++ {
+		if t[ti] == q[qi] {
+			qi++
+		}
+	}
+	return qi == len(q)
+}
 
-func (a *App) approvalsDock(cx *core.Scope) core.Node { return nil }
+// dockWidth is the conversation's reading width, which the field and the
+// docks above it keep.
+const dockWidth core.Points = 860
 
-func (a *App) modelChip(cx *core.Scope) core.Node { return nil }
+// dockIcon is the size of a dock's icons.
+const dockIcon core.Points = 16
+
+// composerMinLines and composerMaxLines are the field's least and most
+// lines; past the most it scrolls.
+const composerMinLines, composerMaxLines = 1, 12
+
+// dock centers a dock's content in the conversation's reading width, with
+// top and bottom insets of its own; style is the dock's own size in the
+// pane's column.
+func dock(top, bottom core.Points, style core.Style, content ...core.Node) core.Node {
+	return core.View{Style: style.Merge(core.Style{AlignItems: core.AlignCenter, MinWidth: core.Pt(0),
+		Padding: core.Edges{Top: top, Right: workspaceui.SpaceXL, Bottom: bottom, Left: workspaceui.SpaceXL}}),
+		Children: []core.Node{core.View{Style: style.Merge(core.Style{Width: core.Pct(100), MaxWidth: core.Pt(dockWidth), MinWidth: core.Pt(0),
+			MaxHeight: core.Pct(100), Gap: workspaceui.SpaceS}), Children: content}}}
+}
+
+// dockPanel is a dock's surface: the kit's panel in a hairline, rounded as
+// a card.
+func dockPanel(cx *core.Scope, style core.Style, children ...core.Node) core.View {
+	colors, kit := ui.ColorsOf(cx), workspaceui.ColorsOf(cx)
+	return core.View{Style: core.Style{Padding: core.Symmetric(workspaceui.SpaceS, workspaceui.SpaceM), Gap: workspaceui.SpaceXS,
+		CornerRadius: ui.RadiusCard, BorderWidth: 1, MinWidth: core.Pt(0)}.Merge(style),
+		StyleFunc: func() core.Style { return core.Style{Background: kit.Panel(), BorderColor: colors.Border()} }, Children: children}
+}
+
+// tonedPanel is a block on a tone's fill and line, as the kit's banner.
+func tonedPanel(cx *core.Scope, tone workspaceui.Tone, style core.Style, children ...core.Node) core.Node {
+	kit := workspaceui.ColorsOf(cx)
+	return core.View{Style: core.Style{Padding: core.All(workspaceui.SpaceM), Gap: workspaceui.SpaceS, CornerRadius: ui.RadiusCard,
+		BorderWidth: 1, MinWidth: core.Pt(0)}.Merge(style),
+		StyleFunc: func() core.Style { return core.Style{Background: kit.Fill(tone), BorderColor: kit.Line(tone)} }, Children: children}
+}
+
+// pressRow is a row that presses as a button: label names it, tooltip is
+// shown over it when set, selected marks it chosen with the kit's soft
+// fill.
+func pressRow(cx *core.Scope, label, tooltip string, selected func() bool, press func(), style core.Style, children ...core.Node) core.Node {
+	colors, kit := ui.ColorsOf(cx), workspaceui.ColorsOf(cx)
+	b := base.Button{Label: label, Selected: selected, OnPress: func(core.PressEvent) { press() },
+		Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceS, MinWidth: core.Pt(0),
+			Padding: core.Symmetric(workspaceui.SpaceXS, workspaceui.SpaceS), CornerRadius: ui.RadiusControl, Cursor: core.CursorPointer}.Merge(style),
+		StyleFunc: func() core.Style {
+			return core.Style{Hover: &core.Style{Background: colors.Hover()}, Selected: &core.Style{Background: kit.Selected()},
+				FocusVisible: ui.FocusRing(cx, 2)}
+		}, Children: children}
+	if tooltip == "" {
+		return b
+	}
+	return ui.Tooltip{Text: tooltip, Trigger: b, Style: core.Style{MinWidth: core.Pt(0), FlexGrow: style.FlexGrow, FlexShrink: 1}}
+}
+
+// suggestionIcon is the icon of a suggestion's kind.
+func suggestionIcon(name string) func() *core.SVG {
+	switch name {
+	case "pocket-new":
+		return lucide.Plus
+	case "process-stop":
+		return lucide.CircleStop
+	case "edit-clear-all":
+		return lucide.Eraser
+	case "view-list":
+		return lucide.ListChecks
+	case "square-pen":
+		return lucide.SquarePen
+	case "archive":
+		return lucide.Archive
+	case "pocket-agent":
+		return lucide.Bot
+	case "text-x-generic":
+		return lucide.FileText
+	}
+	return lucide.Sparkles
+}
+
+// composerText is the field's text signal, made the first time a view
+// needs it.
+func (a *App) composerText() *core.Signal[string] {
+	cp := &a.composer
+	if cp.text == nil {
+		cp.text = core.NewSignal(a.ui.cx, cp.draft)
+	}
+	return cp.text
+}
+
+// setDraft is the field's change: the logic's draft and the view's text at
+// once.
+func (a *App) setDraft(v string) {
+	a.composer.draft = v
+	a.composerText().Set(v)
+}
+
+// composerView is the field at the foot of the conversation.
+func (a *App) composerView(cx *core.Scope) core.Node {
+	cp := &a.composer
+	text := a.composerText()
+	colors := ui.ColorsOf(cx)
+	focused := core.NewSignal(cx, false)
+	field := &core.Ref{}
+	line := ui.TypeBody.LineHeight
+	height := core.NewSignal(cx, line*composerMinLines)
+	cx.Effect(func() {
+		a.revision()
+		// The logic's draft reaches the field: a send, a draft put back,
+		// another session's.
+		if d := cp.draft; text.GetUntracked() != d {
+			text.Set(d)
+		}
+		a.loadPrompts()
+		if a.focusComposer {
+			a.focusComposer = false
+			field.Focus()
+		}
+	})
+	input := core.Input{Ref: field, TestID: "composer", Label: "Message", Multiline: true, SubmitBehavior: core.SubmitBehaviorSubmit,
+		Value: text.Get, OnChange: a.setDraft, AutoFocus: !a.tr.find.open,
+		PlaceholderFunc: follow(a, func() string {
+			if a.view.Live.Busy {
+				return "Pi is working. Enter queues a message, " + keys("Ctrl") + "+Enter steers it now."
+			}
+			return "Message Pi…   / for commands, @ for an agent"
+		}),
+		OnSubmit: func(string) { a.composerSubmit(""); a.changed() },
+		OnPaste: func(p core.PasteEvent) {
+			if len(p.Files) > 0 || len(p.URIs) > 0 {
+				a.pasteAttachments(a.current, p)
+				a.changed()
+			}
+		},
+		OnFocus: func() { focused.Set(true) },
+		OnBlur:  func() { focused.Set(false) },
+		OnContentSizeChange: func(s core.Size) {
+			height.Set(min(line*composerMaxLines, max(line*composerMinLines, s.Height)))
+		},
+		Style: ui.TypeBody.Merge(core.Style{MinWidth: core.Pt(0), TextAlignVertical: core.TextAlignVerticalTop}),
+		StyleFunc: func() core.Style {
+			return core.Style{Height: core.Pt(height.Get()), Color: colors.Text(), PlaceholderColor: colors.Faint(),
+				SelectionColor: cx.Palette().Selection, CaretColor: colors.Accent()}
+		}}
+	controls := row(
+		derive(a, cx, func() bool { return a.opts.PickFiles != nil && a.canAttach(a.current) }, func(cx *core.Scope, show bool) core.Node {
+			if !show {
+				return nil
+			}
+			return ui.Button{Text: "Attach files", Icon: lucide.Paperclip, Variant: ui.ButtonGhost, Size: ui.SizeSmall,
+				Disabled: follow(a, func() bool { return cp.picking }), OnPress: a.on(a.pickAttachments)}
+		}),
+		a.modelChip(cx),
+		derive(a, cx, func() bool { return a.view.Plan.On }, func(cx *core.Scope, on bool) core.Node {
+			if !on {
+				return nil
+			}
+			return row(ui.Icon(lucide.ListChecks, dockIcon, ui.ColorsOf(cx).Accent), pill("Plan mode", workspaceui.Accent))
+		}),
+		a.backgroundPill(cx),
+		core.View{Style: ui.FillRest},
+		derive(a, cx, func() bool { return a.view.Live.Busy }, func(cx *core.Scope, busy bool) core.Node {
+			if !busy {
+				return nil
+			}
+			return row(muted(cx, "Esc stops"),
+				ui.IconButton{Icon: lucide.CircleStop, Label: "Stop the run (Esc)", OnPress: a.on(a.stop)})
+		}),
+		ui.IconButton{Icon: lucide.SendHorizontal, Label: "Send (Enter)", Variant: ui.IconButtonPrimary, TestID: "composer-send",
+			Disabled: func() bool {
+				text.Get()
+				a.revision()
+				empty := strings.TrimSpace(cp.draft) == "" && len(cp.filesFor(a.current)) == 0
+				return empty || cp.sending || !cp.filesReady() || !a.canSteer()
+			},
+			OnPress: a.on(func() { a.send(cp.draft, "") })},
+	)
+	card := dockPanel(cx, core.Style{FlexShrink: 0}, a.attachmentChips(cx), input, a.composerKeys(cx, focused), controls)
+	card.TestID = "composer-card"
+	// Files dropped on the field attach to the session shown.
+	card.OnFileDrop = func(uris []string) {
+		a.attachFiles(a.current, a.droppedPaths(uris))
+		a.changed()
+	}
+	return dock(0, workspaceui.SpaceL, core.Style{FlexShrink: 0}, a.suggestionList(cx), card)
+}
+
+// suggestionsShown is what the suggestion list draws.
+type suggestionsShown struct {
+	list []suggestion
+	sel  int
+}
+
+// suggestionList draws what completes the draft, the one chosen with the
+// arrows marked and Tab beside it.
+func (a *App) suggestionList(cx *core.Scope) core.Node {
+	text := a.composerText()
+	return derive(a, cx, func() suggestionsShown {
+		text.Get()
+		s := a.suggestions()
+		sel := a.composer.sel
+		if sel >= len(s) {
+			sel = 0
+		}
+		return suggestionsShown{s, sel}
+	}, func(cx *core.Scope, v suggestionsShown) core.Node {
+		if len(v.list) == 0 {
+			return nil
+		}
+		rows := make([]core.Node, 0, len(v.list))
+		for i, s := range v.list {
+			chosen := i == v.sel
+			children := []core.Node{ui.Icon(suggestionIcon(s.icon), dockIcon, ui.ColorsOf(cx).Muted), strong(s.title),
+				core.View{Style: ui.FillRest, Children: []core.Node{oneLine(s.detail, ui.TypeCaption)}}}
+			if chosen {
+				children = append(children, ui.Badge{Text: "Tab"})
+			}
+			rows = append(rows, pressRow(cx, s.title, "", func() bool { return chosen }, a.on(func() { a.complete(s) }), core.Style{}, children...))
+		}
+		return dockPanel(cx, core.Style{Padding: core.All(workspaceui.SpaceXS), Gap: core.Zero}, rows...)
+	})
+}
+
+// composerKeysOn are the keys the field takes beside its typing, while it
+// has the focus.
+type composerKeysOn struct {
+	focused, sugg, recall, escape, answer bool
+}
+
+// composerKeys binds the keys the field takes beside what it types, only
+// while it has the focus and the key does something: Enter sends (the
+// field's submit), Ctrl+Enter steers, Tab and the arrows complete, Escape
+// clears a completion or stops, Up brings back the last message. Alt+Y and
+// Alt+N answer the call that waits, as the window's commands do, which a
+// focused text field would otherwise take as typing.
+func (a *App) composerKeys(cx *core.Scope, focused *core.Signal[bool]) core.Node {
+	cp := &a.composer
+	text := a.composerText()
+	return derive(a, cx, func() composerKeysOn {
+		text.Get()
+		if !focused.Get() {
+			return composerKeysOn{}
+		}
+		n := len(a.suggestions())
+		return composerKeysOn{focused: true, sugg: n > 0, recall: n == 0 && cp.draft == "" && len(cp.history) > 0,
+			escape: n > 0 || a.view.Live.Busy, answer: a.callWaits()}
+	}, func(cx *core.Scope, k composerKeysOn) core.Node {
+		if !k.focused {
+			return nil
+		}
+		always := core.KeyOptions{When: core.KeyAlways}
+		cx.OnKeyWith("mod+enter", always, a.on(func() { a.composerSubmit("steer") }))
+		if k.sugg {
+			cx.OnKeyWith("tab", always, a.on(a.completeChosen))
+			cx.OnKeyWith("down", always, a.on(func() { a.moveSuggestion(1) }))
+			cx.OnKeyWith("up", always, a.on(func() { a.moveSuggestion(-1) }))
+		}
+		if k.recall {
+			cx.OnKeyWith("up", always, a.on(func() {
+				if len(cp.history) > 0 && cp.draft == "" {
+					cp.draft = cp.history[len(cp.history)-1]
+				}
+			}))
+		}
+		if k.answer {
+			cx.OnKeyWith("alt+y", always, a.on(func() { a.answerFirst(true) }))
+			cx.OnKeyWith("alt+n", always, a.on(func() { a.answerFirst(false) }))
+		}
+		if k.escape {
+			cx.OnKeyWith("escape", always, a.on(func() {
+				switch {
+				case len(a.suggestions()) > 0:
+					cp.draft = ""
+				case a.view.Live.Busy:
+					a.stop()
+				}
+			}))
+		}
+		return nil
+	})
+}
+
+// composerSubmit is Enter (mode "") or Ctrl+Enter ("steer") in the field:
+// a chosen completion first, then the draft and its files go.
+func (a *App) composerSubmit(mode string) {
+	cp := &a.composer
+	if cp.sending || !cp.filesReady() || !a.canSteer() {
+		return
+	}
+	if mode == "" {
+		if sugg := a.suggestions(); len(sugg) > 0 {
+			s := sugg[min(cp.sel, len(sugg)-1)]
+			// A command that takes nothing more runs at once with Enter.
+			if !strings.HasSuffix(s.insert, " ") {
+				cp.draft = ""
+				a.postComposerSend(s.insert, "")
+				return
+			}
+			cp.draft = s.insert
+			cp.sel = 0
+			return
+		}
+	}
+	text := cp.draft
+	if strings.TrimSpace(text) == "" && len(cp.filesFor(a.current)) == 0 {
+		return
+	}
+	cp.draft = ""
+	a.postComposerSend(text, mode)
+}
+
+// completeChosen puts the chosen suggestion in the field (Tab).
+func (a *App) completeChosen() {
+	sugg := a.suggestions()
+	if len(sugg) == 0 {
+		return
+	}
+	a.complete(sugg[min(a.composer.sel, len(sugg)-1)])
+}
+
+// moveSuggestion chooses the next (1) or previous (-1) suggestion.
+func (a *App) moveSuggestion(by int) {
+	cp := &a.composer
+	n := len(a.suggestions())
+	if n == 0 {
+		return
+	}
+	if cp.sel >= n {
+		cp.sel = 0
+	}
+	cp.sel = (cp.sel + by + n) % n
+}
+
+// approvalsShown is what the approvals dock draws: each call or question,
+// and the call a subagent waits on.
+type approvalsShown struct {
+	cards []approvalShown
+	sub   *pocket.SessionApproval
+}
+
+// approvalShown is one card of the dock.
+type approvalShown struct {
+	ap        pocket.Approval
+	who, when string
+	busy      bool
+}
+
+// approvalsDock shows what waits for the person in the session shown:
+// tool calls to allow and questions to answer, above the field. It scrolls
+// past half the pane's height, so a long question never pushes the field or
+// its own Answer button out of the window.
+func (a *App) approvalsDock(cx *core.Scope) core.Node {
+	return derive(a, cx, func() approvalsShown {
+		var v approvalsShown
+		for _, ap := range a.view.Approvals {
+			v.cards = append(v.cards, approvalShown{ap: ap, who: a.userName(ap.RequestedBy), when: clock(ap.CreatedAt.Time()),
+				busy: a.composer.answered[ap.ID]})
+		}
+		if s := a.byID[a.current]; s != nil && s.Approval != nil && s.Approval.ConversationID != a.current {
+			sub := *s.Approval
+			v.sub = &sub
+		}
+		return v
+	}, func(cx *core.Scope, v approvalsShown) core.Node {
+		if len(v.cards) == 0 && v.sub == nil {
+			return nil
+		}
+		cards := make([]core.Node, 0, len(v.cards)+1)
+		for _, c := range v.cards {
+			cards = append(cards, a.approvalCard(cx, c))
+		}
+		if v.sub != nil {
+			cards = append(cards, a.subagentWaits(cx, *v.sub))
+		}
+		// The dock and its column let go of their height: the cards
+		// scroll inside the share the dock takes, and the dock gives way
+		// to the queue and the field under it.
+		return dock(workspaceui.SpaceS, workspaceui.SpaceS, core.Style{MaxHeight: core.Pct(approvalsDockShare), MinHeight: core.Pt(0), FlexShrink: 1},
+			core.Scroll{TestID: "approvals-dock", Style: core.Style{MinHeight: core.Pt(0), FlexShrink: 1}, Children: []core.Node{
+				core.View{Style: core.Style{Gap: workspaceui.SpaceS, MinWidth: core.Pt(0)}, Children: cards}}})
+	})
+}
+
+// subagentWaits is the card of a call a subagent of the session waits on,
+// and the way to open it.
+func (a *App) subagentWaits(cx *core.Scope, ap pocket.SessionApproval) core.Node {
+	id := ap.ConversationID
+	return tonedPanel(cx, workspaceui.Warning, core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceM},
+		ui.Icon(lucide.Users, dockIcon, ui.ColorsOf(cx).Warn),
+		core.View{Style: ui.FillRest.Merge(core.Style{Gap: workspaceui.SpaceXS}), Children: []core.Node{
+			strong("A subagent waits for you"),
+			oneLine(truncate(ap.Tool+": "+ap.Subject, 160), ui.TypeCaption),
+		}},
+		ui.Button{Text: "Open", Variant: ui.ButtonPrimary, OnPress: a.on(func() { a.open(id) })})
+}
+
+// approvalCard is one call to allow, or one question to answer.
+func (a *App) approvalCard(cx *core.Scope, c approvalShown) core.Node {
+	ap := c.ap
+	if ap.Form != nil {
+		return tonedPanel(cx, workspaceui.Warning, core.Style{}, a.askForm(cx, ap, c.busy)...)
+	}
+	head := []core.Node{ui.Icon(lucide.ShieldAlert, dockIcon, ui.ColorsOf(cx).Warn), strong("Allow " + ap.Tool + "?")}
+	if c.who != "" {
+		head = append(head, caption("for "+c.who))
+	}
+	head = append(head, core.View{Style: ui.FillRest}, muted(cx, c.when))
+	children := []core.Node{row(head...)}
+	if ap.Subject != "" {
+		children = append(children, subjectBox(cx, ap.Subject))
+	}
+	if ap.Reason != "" {
+		children = append(children, core.Text{Content: ap.Reason, Style: ui.TypeCaption, StyleFunc: ui.Colored(ui.ColorsOf(cx).Muted)})
+	}
+	actions := []core.Node{core.View{Style: ui.FillRest}}
+	if c.busy {
+		actions = append(actions, ui.Spinner{Label: "Answering"})
+	}
+	disabled := func() bool { return c.busy }
+	actions = append(actions,
+		ui.Tooltip{Text: "Deny (" + keys("Alt N") + ")", Trigger: ui.Button{Text: "Deny", Variant: ui.ButtonSecondary, Disabled: disabled,
+			OnPress: a.on(func() { a.answer(&ap, false, nil) })}},
+		ui.Tooltip{Text: "Allow (" + keys("Alt Y") + ")", Trigger: ui.Button{Text: "Allow", Variant: ui.ButtonPrimary, Disabled: disabled,
+			OnPress: a.on(func() { a.answer(&ap, true, nil) })}})
+	children = append(children, row(actions...))
+	return tonedPanel(cx, workspaceui.Warning, core.Style{}, children...)
+}
+
+// subjectBoxHeight is the tallest a call's subject draws before it scrolls.
+const subjectBoxHeight core.Points = 160
+
+// subjectBox is a call's subject: code on the code ground, scrolling past
+// a height of its own.
+func subjectBox(cx *core.Scope, text string) core.Node {
+	colors := ui.ColorsOf(cx)
+	return core.View{Style: core.Style{CornerRadius: ui.RadiusInset, MinWidth: core.Pt(0), Overflow: core.Hidden},
+		StyleFunc: func() core.Style { return core.Style{Background: colors.Code()} },
+		Children: []core.Node{core.Scroll{Style: core.Style{MaxHeight: core.Pt(subjectBoxHeight)}, Children: []core.Node{
+			core.View{Style: core.Style{Padding: core.Symmetric(workspaceui.SpaceXS, workspaceui.SpaceS)}, Children: []core.Node{mono(text)}}}}}}
+}
+
+// askAnswers returns the answers filled in on question ap, starting from
+// the values its fields bring.
+func (a *App) askAnswers(ap pocket.Approval) map[string]string {
+	cp := &a.composer
+	if cp.answers == nil {
+		cp.answers = map[string]map[string]string{}
+	}
+	vals := cp.answers[ap.ID]
+	if vals == nil {
+		vals = map[string]string{}
+		for _, f := range ap.Form.Fields {
+			vals[f.Name] = f.Value
+		}
+		cp.answers[ap.ID] = vals
+	}
+	return vals
+}
+
+// askForm draws a question Pi or a module asks. The fields keep their text
+// in signals of their own; a choice and the Answer button follow the
+// answers as they change.
+func (a *App) askForm(cx *core.Scope, ap pocket.Approval, busy bool) []core.Node {
+	vals := a.askAnswers(ap)
+	f := ap.Form
+	disabled := func() bool { return busy }
+	out := []core.Node{row(ui.Icon(lucide.MessageCircleQuestionMark, dockIcon, ui.ColorsOf(cx).Warn), strong(firstNonEmpty(f.Title, "Pi asks")))}
+	if f.Text != "" {
+		out = append(out, core.Text{Content: f.Text, Style: ui.TypeBody, Selectable: core.SelectableOn})
+	}
+	for _, field := range f.Fields {
+		name := field.Name
+		var parts []core.Node
+		if field.Header != "" {
+			parts = append(parts, muted(cx, strings.ToUpper(field.Header)))
+		}
+		parts = append(parts, body(field.Label))
+		if len(field.Choices) > 0 {
+			var choices []core.Node
+			for _, ch := range field.Choices {
+				chosen := follow(a, func() bool { return choiceChosen(vals[name], ch.Label, field.Multiple) })
+				choices = append(choices, a.choiceButton(cx, ch, chosen, busy, func() {
+					vals[name] = toggleChoice(vals[name], ch.Label, field.Multiple)
+				}))
+			}
+			parts = append(parts, core.View{Style: core.Style{Gap: workspaceui.SpaceXS}, Children: choices})
+			if field.Other {
+				other := vals[name]
+				if slices.ContainsFunc(field.Choices, func(ch pocket.AskChoice) bool { return choiceChosen(other, ch.Label, field.Multiple) }) {
+					other = ""
+				}
+				sig := core.NewSignal(cx, other)
+				parts = append(parts, ui.Input{Label: "Other answer", Placeholder: firstNonEmpty(field.Placeholder, "Or type an answer"),
+					Disabled: disabled, Value: sig.Get, OnChange: func(v string) { sig.Set(v); vals[name] = v; a.changed() }})
+			}
+		} else {
+			sig := core.NewSignal(cx, vals[name])
+			in := ui.Input{Label: field.Label, Placeholder: field.Placeholder, Disabled: disabled, Masked: field.Secret,
+				Value: sig.Get, OnChange: func(v string) { sig.Set(v); vals[name] = v; a.changed() }}
+			if field.Multiline {
+				in.Multiline = true
+				in.Style = core.Style{MinHeight: core.Pt(2 * ui.TypeBody.LineHeight), MaxHeight: core.Pt(6 * ui.TypeBody.LineHeight)}
+			}
+			parts = append(parts, in)
+		}
+		out = append(out, core.View{Style: core.Style{Gap: workspaceui.SpaceXS, MinWidth: core.Pt(0)}, Children: parts})
+	}
+	actions := []core.Node{core.View{Style: ui.FillRest}}
+	if busy {
+		actions = append(actions, ui.Spinner{Label: "Answering"})
+	}
+	actions = append(actions,
+		ui.Button{Text: "Decline", Variant: ui.ButtonSecondary, Disabled: disabled, OnPress: a.on(func() { a.answer(&ap, false, nil) })},
+		ui.Button{Text: firstNonEmpty(f.Submit, "Answer"), Variant: ui.ButtonPrimary,
+			Disabled: follow(a, func() bool {
+				for _, fl := range f.Fields {
+					if strings.TrimSpace(vals[fl.Name]) == "" {
+						return true
+					}
+				}
+				return busy
+			}),
+			OnPress: a.on(func() { a.answer(&ap, true, vals) })})
+	return append(out, row(actions...))
+}
+
+// choiceButton is one choice of a question's field: a row that toggles it,
+// marked while chosen.
+func (a *App) choiceButton(cx *core.Scope, ch pocket.AskChoice, chosen func() bool, busy bool, toggle func()) core.Node {
+	colors, kit := ui.ColorsOf(cx), workspaceui.ColorsOf(cx)
+	text := []core.Node{strong(ch.Label)}
+	if ch.Description != "" {
+		text = append(text, core.Text{Content: ch.Description, Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)})
+	}
+	return base.Button{Label: ch.Label, Selected: chosen, Disabled: func() bool { return busy }, OnPress: func(core.PressEvent) { toggle(); a.changed() },
+		Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceS, Padding: core.Symmetric(workspaceui.SpaceS, workspaceui.SpaceM),
+			CornerRadius: ui.RadiusControl, BorderWidth: 1, Cursor: core.CursorPointer, MinWidth: core.Pt(0)},
+		StyleFunc: func() core.Style {
+			if chosen() {
+				return core.Style{Background: kit.Fill(workspaceui.Accent), BorderColor: colors.Accent(), FocusVisible: ui.FocusRing(cx, 2)}
+			}
+			return core.Style{Background: kit.Panel(), BorderColor: colors.Border(), Hover: &core.Style{Background: colors.Hover()},
+				FocusVisible: ui.FocusRing(cx, 2)}
+		},
+		Children: []core.Node{
+			core.Show{When: chosen, Then: func(*core.Scope) core.Node { return ui.Icon(lucide.Check, dockIcon, colors.Accent) }},
+			core.View{Style: ui.FillRest.Merge(core.Style{Gap: workspaceui.SpaceXS}), Children: text},
+		}}
+}
+
+// modelShown is what the model chip draws: the session's model and
+// thinking level, and the choices of each.
+type modelShown struct {
+	on                bool
+	session           int
+	label, cur, level string
+	levels, providers []string
+	models            map[string][]pocket.Model
+}
+
+// modelChip shows the session's model, and changes it.
+func (a *App) modelChip(cx *core.Scope) core.Node {
+	return derive(a, cx, func() modelShown {
+		if a.hello == nil {
+			return modelShown{}
+		}
+		v := a.view
+		m := modelShown{on: true, session: a.current, level: v.Agent.ThinkingLevel, levels: v.Agent.Levels,
+			label: firstNonEmpty(v.Agent.ModelName, modelID(v.Agent)), models: map[string][]pocket.Model{}}
+		if v.Agent.ThinkingLevel != "" && v.Agent.ThinkingLevel != "off" {
+			m.label += " · " + v.Agent.ThinkingLevel
+		}
+		if v.Agent.Model != nil {
+			m.cur = v.Agent.Model.Provider + "/" + v.Agent.Model.ModelID
+		}
+		for _, md := range a.hello.Models {
+			if _, ok := m.models[md.Provider]; !ok {
+				m.providers = append(m.providers, md.Provider)
+			}
+			m.models[md.Provider] = append(m.models[md.Provider], md)
+		}
+		return m
+	}, func(cx *core.Scope, m modelShown) core.Node {
+		if !m.on {
+			return nil
+		}
+		id := m.session
+		var items []core.Node
+		for _, prov := range m.providers {
+			var models []core.Node
+			for _, md := range m.models[prov] {
+				ref := pocket.ModelRef{Provider: md.Provider, ModelID: md.ID}
+				checked := m.cur == md.Provider+"/"+md.ID
+				models = append(models, ui.MenuItem{Text: firstNonEmpty(md.Name, md.ID), Checked: func() bool { return checked },
+					OnSelect: a.on(func() {
+						a.console.Add(levelCommand, "send", "Model "+ref.ModelID)
+						a.request("Changing the model", func(ctx context.Context, cl *pocket.Client) error {
+							return cl.Configure(ctx, id, &ref, "", "")
+						}, nil)
+					})})
+			}
+			items = append(items, ui.Submenu{Text: prov, Back: "Model", Children: models})
+		}
+		if len(m.levels) > 1 {
+			var levels []core.Node
+			for _, lvl := range m.levels {
+				checked := lvl == m.level
+				levels = append(levels, ui.MenuItem{Text: lvl, Checked: func() bool { return checked },
+					OnSelect: a.on(func() {
+						a.request("Changing thinking", func(ctx context.Context, cl *pocket.Client) error {
+							return cl.Configure(ctx, id, nil, lvl, "")
+						}, nil)
+					})})
+			}
+			items = append(items, ui.MenuSeparator{}, ui.Submenu{Text: "Thinking", Back: "Model", Children: levels})
+		}
+		return ui.Tooltip{Text: "Change the model", Trigger: ui.Menu{Label: "Model", TestID: "model-chip",
+			Trigger: ui.Button{Text: m.label, Icon: lucide.Brain, Variant: ui.ButtonGhost, Size: ui.SizeSmall}, Children: items}}
+	})
+}
