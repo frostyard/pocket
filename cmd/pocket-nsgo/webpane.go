@@ -16,7 +16,7 @@ type WebNative interface {
 	// DeleteCookie deletes the cookie of c's name, domain and path.
 	DeleteCookie(c WebCookie) error
 	// Load loads url in the web view. The native load runs on the view's
-	// thread (MyGo's main thread), in the order the calls reach it; a call
+	// thread (NSGo's UI thread), in the order the calls reach it; a call
 	// made on that thread runs at once.
 	Load(url string) error
 }
@@ -104,7 +104,7 @@ func (w *ArtifactWeb) Navigate(target string, user bool) Navigation {
 }
 
 // Committed is told of every page the view committed to, on the thread
-// that makes the view's native calls (MyGo's main thread). Reloads and
+// that makes the view's native calls (NSGo's UI thread). Reloads and
 // moves in the history do not reach the navigation hook, so a page
 // outside the rule is blanked here, at once, on that thread. A load the
 // chain asks for runs on that thread too: one asked for before the commit
@@ -112,12 +112,20 @@ func (w *ArtifactWeb) Navigate(target string, user bool) Navigation {
 // asked for later runs after the blank, so a stale page never blanks a
 // newer Show.
 func (w *ArtifactWeb) Committed(target string) {
-	if ArtifactPageAllowed(w.signedServer(), target) {
+	if !w.Outside(target) {
 		return
 	}
 	if err := w.native.Load("about:blank"); err != nil {
 		w.warn("blanking the artifacts' web view", err)
 	}
+}
+
+// Outside reports whether a page the view committed to is outside the
+// rule (ArtifactPageAllowed, for the server it is signed in to): Committed
+// blanks it. A view whose native Load cannot run at once on its own thread
+// asks this, and blanks the page itself there.
+func (w *ArtifactWeb) Outside(target string) bool {
+	return !ArtifactPageAllowed(w.signedServer(), target)
 }
 
 // Wait returns once the native work asked for so far is done.

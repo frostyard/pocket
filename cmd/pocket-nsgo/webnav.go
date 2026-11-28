@@ -67,10 +67,9 @@ const (
 // as the owner: the whole app, with its API. A link to another site, or to
 // another page of the server, opens in the browser when a person asked for
 // it, and a navigation that a script starts on its own (a timer, a load)
-// opens nothing. user is what the web view reports: MyGo v0.9.0 on Linux,
-// and on macOS without WebKit's own flag, counts every link activation and
-// form submission as a person's gesture, so there a script's
-// anchor.click() can still open its address in the browser.
+// opens nothing. user is what the web view reports: on NSGo, a link the
+// person's own click (a trusted event) followed, as the link script of
+// webview_nsgo.go tells it, so a script's anchor.click() opens nothing.
 func ArtifactNavigation(server, target string, user bool) Navigation {
 	if strings.EqualFold(target, "about:blank") {
 		return NavigationAllow

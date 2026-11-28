@@ -189,8 +189,6 @@ func (a *App) markdownFunc(text func() string) core.Node {
 }
 
 // mdLink follows a link pressed in Pocket's Markdown on the next turn of
-// the UI thread: navigating while a view builds clears state it reads.
-func (a *App) mdLink(e textview.LinkPressEvent) {
-	dest := e.URL
-	a.post(func() { a.followLink(dest) })
-}
+// the UI thread, for the sign-in that saw the press (linkClicked):
+// navigating while a view builds clears state it reads.
+func (a *App) mdLink(e textview.LinkPressEvent) { a.linkClicked(e.URL) }
