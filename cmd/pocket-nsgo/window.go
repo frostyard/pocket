@@ -315,6 +315,7 @@ func (a *App) dialogs() core.Node {
 		a.planActionDialog(a.ui.cx),
 		a.newPlanDialog(a.ui.cx),
 		a.mergeDialogView(a.ui.cx),
+		a.sessionOwnerDialogs(a.ui.cx),
 	}
 }
 

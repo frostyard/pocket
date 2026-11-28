@@ -103,6 +103,8 @@ type App struct {
 	loading int
 
 	details *sessionDetails
+	// owner is a session's owner controls (session_owner.go).
+	owner   sessionOwner
 	team    team
 	desk    desk
 	core    *coreMemory

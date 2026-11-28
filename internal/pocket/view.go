@@ -35,6 +35,8 @@ type View struct {
 	ArtifactsEnded map[string]Millis
 	// Watch is the session's PR watch; nil for none.
 	Watch *PRWatch
+	// Goal is what Pi keeps working toward; nil for none.
+	Goal *Goal
 	// SubagentsHeld is why subagents' reports wait; empty when none do.
 	SubagentsHeld string
 	// Rev counts changes to Entries or Order, so views built from them
@@ -144,6 +146,16 @@ func (v *View) Apply(u *ViewUpdate) error {
 			_ = json.Unmarshal(t, w)
 		}
 		v.Watch = w
+	}
+	if u.Goal != nil {
+		// null is no goal, as the web app's mergeView has it; a field of
+		// another shape inside it leaves that field empty.
+		var g *Goal
+		if t := bytes.TrimSpace(u.Goal); len(t) > 0 && t[0] == '{' {
+			g = &Goal{}
+			_ = json.Unmarshal(t, g)
+		}
+		v.Goal = g
 	}
 	if u.SubagentsHeld != nil {
 		var held string

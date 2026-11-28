@@ -104,6 +104,18 @@ func TestOwnerRoutesSpeakTheServersProtocol(t *testing.T) {
 	}
 }
 
+func TestProjectTrustDecodesWhatTheBarAsksAbout(t *testing.T) {
+	var p ProjectTrust
+	if err := json.Unmarshal([]byte(`{"folder":"/srv/p","parent":"/srv","saved":null,"defaultProjectTrust":"ask","trusted":false,
+		"folders":["/srv/p/.agents/skills"],"skills":[{"name":"deploy","description":"Ship it"}],"ownSkills":[{"name":"lint","description":""}],
+		"settings":true,"ask":true}`), &p); err != nil {
+		t.Fatal(err)
+	}
+	if !p.Ask || !p.Settings || p.Unreadable || len(p.Skills) != 1 || p.Skills[0].Name != "deploy" || p.OwnSkills[0].Name != "lint" || p.Parent != "/srv" {
+		t.Fatalf("decoded %+v", p)
+	}
+}
+
 func TestEntryImageReadsTheBytes(t *testing.T) {
 	c, _ := NewClient("https://example.org", "test")
 	c.HTTP = &http.Client{Transport: sessionToolTransport(func(req *http.Request) (*http.Response, error) {

@@ -165,3 +165,31 @@ func TestDeskDecodesWatchResultsAndSurvivesDrift(t *testing.T) {
 		t.Fatalf("the rest was not decoded: %+v", v)
 	}
 }
+
+// TestViewMergesTheGoal checks the goal as the web app's mergeView has it:
+// a missing field keeps the last goal, and null drops it.
+func TestViewMergesTheGoal(t *testing.T) {
+	v := NewView()
+	if err := v.Apply(update(t, `{"full":true,"conversation":{"id":3},"live":{},"agent":{"cwd":"/srv/p","instructions":"Use pnpm."},
+		"goal":{"command":"make test","by":"u1","status":"working","tries":2,"max":5,"last":{"passed":false,"code":1,"at":1700,"tail":"FAIL"}}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if g := v.Goal; g == nil || g.Command != "make test" || g.Tries != 2 || g.Max != 5 || g.Last == nil || g.Last.Tail != "FAIL" {
+		t.Fatalf("goal %+v", v.Goal)
+	}
+	if v.Agent.Instructions != "Use pnpm." {
+		t.Fatalf("instructions %q", v.Agent.Instructions)
+	}
+	if err := v.Apply(update(t, `{"conversation":{"id":3},"live":{}}`)); err != nil || v.Goal == nil {
+		t.Fatalf("an update without the goal dropped it: %v", err)
+	}
+	if err := v.Apply(update(t, `{"conversation":{"id":3},"live":{},"goal":{"command":"make test","status":"met","tries":"3"}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if v.Goal == nil || v.Goal.Command != "make test" {
+		t.Fatalf("a field of another shape dropped the goal: %+v", v.Goal)
+	}
+	if err := v.Apply(update(t, `{"conversation":{"id":3},"live":{},"goal":null}`)); err != nil || v.Goal != nil {
+		t.Fatalf("null kept the goal %+v: %v", v.Goal, err)
+	}
+}
