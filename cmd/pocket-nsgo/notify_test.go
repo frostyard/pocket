@@ -376,9 +376,6 @@ func TestArtifactBrowserSignInSnapshot(t *testing.T) {
 	a.arts.sel = "4/notes"
 	a.goPlace("x:artifacts")
 	tt := windowOf(t, a)
-	if tt.HasText("artifactsPane is not ported") {
-		t.Skip("the Artifacts place is not drawn on NSGo yet")
-	}
 	if !tt.HasText("This system has no web view for Pocket to show the page in. Open in browser uses that browser's sign-in; you may need to sign in there.") {
 		t.Fatal("browser fallback lacks accurate sign-in guidance")
 	}

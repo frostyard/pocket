@@ -321,9 +321,6 @@ func TestReviewOnGitHubOpensTheBuiltURL(t *testing.T) {
 	opened := make(chan string, 4)
 	a.opts.OpenURL = func(u string) error { opened <- u; return nil }
 	tt := inboxTester(t, a, loop)
-	if tt.HasText("inboxPane is not ported") {
-		t.Skip("the Inbox is not drawn on NSGo yet")
-	}
 	if _, ok := tt.Find("Review not a ref on GitHub"); ok {
 		t.Error("a ref that does not parse has a Review button")
 	}

@@ -426,11 +426,6 @@ func (a *App) activityView(cx *core.Scope) core.Node {
 	})
 }
 
-// notPorted is the content of a place the NSGo client does not draw yet.
-func notPorted(name string) core.Node {
-	return workspaceui.EmptyState{Icon: lucide.Hammer, Title: "Not drawn yet", Hint: name + " is not ported to NSGo yet."}
-}
-
 // newSessionHere opens New Session in the folder of the session shown.
 func (a *App) newSessionHere() {
 	cwd := ""

@@ -33,11 +33,10 @@ type uiState struct {
 	toasts  *toasts
 	palette *palette
 
-	inspectorOpen bool
-	activityOpen  *core.Signal[bool]
-	settingsOpen  *core.Signal[bool]
-	settingsPage  string
-	infoOpen      *core.Signal[string]
+	activityOpen *core.Signal[bool]
+	settingsOpen *core.Signal[bool]
+	settingsPage string
+	infoOpen     *core.Signal[string]
 	// expanded are the navigation's rows unfolded; renaming the rename
 	// dialog's state.
 	expanded map[string]bool

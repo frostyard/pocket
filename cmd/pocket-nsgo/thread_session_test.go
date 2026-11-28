@@ -1,8 +1,9 @@
 package main
 
 import (
-	"github.com/frostyard/pocket/internal/pocket"
 	"testing"
+
+	"github.com/frostyard/pocket/internal/pocket"
 )
 
 func TestThreadSessionBindingWinsOverTitleAndNeverGuessesMissingBinding(t *testing.T) {

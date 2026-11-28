@@ -462,7 +462,7 @@ func (a *App) inboxRowView(cx *core.Scope, row func() inboxRow, _ func() int) co
 				quietHeading(cx, inboxHeading(r.Kind), strconv.Itoa(r.Count)),
 			}}
 			if r.Kind == inboxReady {
-				head.Children = append(head.Children, a.inboxBatchRow(cx))
+				head.Children = append(head.Children, a.mergeHeading(cx))
 			}
 			return head
 		}),
@@ -609,11 +609,6 @@ func (a *App) cardHead(cx *core.Scope, agent, title, when string) core.Node {
 		kids = append(kids, caption(when))
 	}
 	return row(kids...)
-}
-
-// threadHead is a thread's first line: its id, title and agents.
-func (a *App) threadHead(cx *core.Scope, t *pocket.DeskThread) core.Node {
-	return a.threadHeadOf(cx, threadHeadOf(t))
 }
 
 // threadHeading is what a thread's first line shows.
@@ -939,46 +934,6 @@ func (a *App) threadItem(cx *core.Scope, key string, kind inboxKind) core.Node {
 				tipped("Still wanted: start the stale clock again", primary("Keep", act("keep")))))
 		}
 		return a.card(cx, key, workspaceui.Neutral, h.Title, kids...)
-	})
-}
-
-// inboxBatchRow is the batch row under Ready to merge: how many eligible
-// PRs are selected, Select all eligible, and Approve + merge.
-func (a *App) inboxBatchRow(cx *core.Scope) core.Node {
-	type batch struct {
-		On, Dialog bool
-		Sel, Can   int
-	}
-	return derive(a, cx, func() batch {
-		if !a.ghOn() || !a.settings.GitHubBatches {
-			return batch{}
-		}
-		return batch{On: len(a.batchable()) > 0, Dialog: a.gh.dialog != nil, Sel: len(a.selection()), Can: len(a.batchable())}
-	}, func(cx *core.Scope, b batch) core.Node {
-		if !b.On {
-			return nil
-		}
-		return row(
-			core.Text{Content: fmt.Sprintf("%d of %d eligible selected", b.Sel, b.Can), Style: ui.TypeCaption.Merge(core.Style{FlexGrow: 1})},
-			ui.Button{Text: "Select all eligible", Variant: ui.ButtonSecondary, Disabled: func() bool { return b.Dialog }, OnPress: a.on(func() {
-				clear(a.gh.sel)
-				for i, p := range a.batchable() {
-					if i == batchMax {
-						break
-					}
-					a.gh.sel[p.Ref] = true
-				}
-			})},
-			ui.Button{Text: fmt.Sprintf("Approve + merge %d", b.Sel), Variant: ui.ButtonPrimary, Disabled: func() bool { return b.Sel == 0 || b.Dialog },
-				OnPress: a.on(func() {
-					sel := a.selection()
-					prs := make([]pocket.ReadyPR, len(sel))
-					for i, p := range sel {
-						prs[i] = *p
-					}
-					a.openMergeDialog(prs, true)
-				})},
-		)
 	})
 }
 

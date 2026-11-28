@@ -17,9 +17,6 @@ import (
 // body is a paragraph of text that wraps.
 func body(text string) core.Node { return core.Text{Content: text, Style: ui.TypeBody} }
 
-// bodyFunc is body that follows text.
-func bodyFunc(text func() string) core.Node { return core.Text{ContentFunc: text, Style: ui.TypeBody} }
-
 // strong is a label: text in the label's weight.
 func strong(text string) core.Node { return core.Text{Content: text, Style: ui.TypeLabel} }
 
@@ -123,13 +120,6 @@ func pane(children ...core.Node) core.Node {
 // card is the kit's card.
 func card(children ...core.Node) core.Node { return workspaceui.Card{Children: children} }
 
-// section is a titled block of a pane.
-func section(heading string, children ...core.Node) core.Node {
-	return core.View{Style: core.Style{Gap: workspaceui.SpaceS}, Children: append([]core.Node{
-		core.Text{Content: heading, Style: ui.TypeLabel, Role: core.RoleHeader},
-	}, children...)}
-}
-
 // keyValues are rows of a label and its value, as the inspector shows them.
 func keyValues(pairs ...[2]string) core.Node {
 	var rows []core.Node
@@ -181,11 +171,6 @@ func primary(text string, press func()) core.Node {
 // frame that saw the press, as the MyGo client's linkClicked did.
 func (a *App) markdown(text string) core.Node {
 	return ui.TextView{Markdown: text, Selectable: true, OnLinkPress: a.mdLink}
-}
-
-// markdownFunc is markdown that follows text.
-func (a *App) markdownFunc(text func() string) core.Node {
-	return ui.TextView{MarkdownFunc: text, Selectable: true, OnLinkPress: a.mdLink}
 }
 
 // mdLink follows a link pressed in Pocket's Markdown on the next turn of

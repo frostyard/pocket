@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"time"
 
 	"github.com/frostyard/frostui/workspaceui"
@@ -136,15 +135,6 @@ func (a *App) toast(msg string) {
 	a.ui.toasts.show(msg, workspaceui.Neutral)
 }
 
-// toastError shows a failure.
-func (a *App) toastError(msg string) {
-	if a.ui.toasts == nil {
-		a.pendingToasts = append(a.pendingToasts, msg)
-		return
-	}
-	a.ui.toasts.show(msg, workspaceui.Danger)
-}
-
 // toasts are the short messages at the top of the window: the kit's
 // Notice, one at a time, each for 4 seconds.
 type toasts struct {
@@ -243,18 +233,10 @@ func (q *asks) done(x *question) *question {
 	return q.shown
 }
 
-// confirm asks before an action that sends or changes something.
-func (a *App) confirm(title, body, action string, fn func()) {
-	a.ask(&question{title: title, body: body, action: action, variant: ui.ButtonPrimary, fn: fn})
-}
-
 // destroy asks before an action that ends or removes something.
 func (a *App) destroy(title, body, action string, fn func()) {
 	a.ask(&question{title: title, body: body, action: action, variant: ui.ButtonDanger, fn: fn})
 }
-
-// tell says something that needs no answer but Close.
-func (a *App) tell(title, body string) { a.ask(&question{title: title, body: body}) }
 
 func (a *App) ask(q *question) {
 	q.client = a.link.client
@@ -305,12 +287,4 @@ func (a *App) openURL(u string) {
 			a.console.Add(levelWarn, "app", "Nothing opened "+u)
 		}
 	})
-}
-
-// requestCtx is a context of the App's life, for work a view starts.
-func (a *App) requestCtx() context.Context {
-	if a.ui.cx == nil {
-		return context.Background()
-	}
-	return a.ui.cx.Context()
 }

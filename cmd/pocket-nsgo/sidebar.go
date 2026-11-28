@@ -213,15 +213,3 @@ func (a *App) children(id int) []*pocket.Session {
 	}
 	return out
 }
-
-// sectionOf names a sidebar section an item shows in.
-func (a *App) sectionOf(key string) string {
-	for _, sec := range a.sidebarSections() {
-		for _, it := range sec.Items {
-			if it.ID == key {
-				return sec.TestID
-			}
-		}
-	}
-	return "recent"
-}
