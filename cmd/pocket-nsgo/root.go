@@ -94,6 +94,19 @@ func rootWith(opts Options) func(cx *core.Scope) core.Node {
 			}
 		})
 		a.bindWindowKeys(cx)
+		// The window's focus: the server then lets notifications through
+		// for the session it shows (SetFocused). On a desktop, Lifecycle is
+		// the window's: active while it has the focus. As MyGo's focus and
+		// blur events, only a change tells: the App starts focused.
+		first := true
+		cx.Effect(func() {
+			active := cx.Env().Lifecycle() == core.LifecycleActive
+			if first {
+				first = false
+				return
+			}
+			core.Untracked(cx, func() bool { a.SetFocused(active); return active })
+		})
 		a.Start()
 		return workspaceui.Frame(core.View{TestID: "zoom", Style: core.Style{TransformOrigin: core.ObjectPosition{X: core.PositionStart, Y: core.PositionStart}},
 			StyleFunc: func() core.Style {

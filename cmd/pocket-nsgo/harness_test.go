@@ -20,6 +20,10 @@ import (
 // made-up team and its sessions and no server (snapshotHTTP answers every
 // route 404), as the MyGo client's snapshots had it.
 
+// TestMain lets the suite run on a platform too (make nsgo-live and make
+// nsgo-pictures: nsgo test -target linux), and headless otherwise.
+func TestMain(m *testing.M) { nsgotest.Main(m) }
+
 // snapshotHTTP keeps fixture views offline even when opening a session reads
 // optional details. A test of routes supplies its own transport.
 type snapshotHTTP struct{}
