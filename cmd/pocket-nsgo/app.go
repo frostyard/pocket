@@ -80,6 +80,10 @@ type App struct {
 	settings     config.Settings
 	derived      *derived
 
+	// browserAgreed holds the sessions, under a sign-in, whose browser the
+	// owner agreed to drive (takeBrowserControl).
+	browserAgreed map[browserVisit]bool
+
 	console *console
 	conn    connection
 
