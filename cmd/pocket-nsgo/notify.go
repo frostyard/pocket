@@ -5,6 +5,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/icons/lucide"
+	"github.com/nsgo-dev/nsgo/ui"
+
 	"github.com/frostyard/pocket/internal/config"
 	"github.com/frostyard/pocket/internal/pocket"
 )
@@ -360,4 +364,49 @@ func (a *App) setQuiet(on bool, snooze time.Duration) {
 		a.notes.quieted = 0
 	}
 	a.saveSettings()
+}
+
+// quietTick is how often the quiet item reads the clock again: quiet hours
+// begin and end with no change of state.
+const quietTick = 30 * time.Second
+
+// quietText is the quiet item's words while do not disturb holds, or "".
+func (a *App) quietText() string {
+	quiet, until := a.quietNow()
+	if !quiet {
+		return ""
+	}
+	text := "Do not disturb"
+	if until != "" {
+		text = "Quiet until " + until
+	}
+	if a.notes.quieted > 0 {
+		text += fmt.Sprintf(" · %d held", a.notes.quieted)
+	}
+	return text
+}
+
+// quietItem is the navigation foot's do-not-disturb item, while it holds:
+// until when, and how many notifications it held. A press turns do not
+// disturb off; quiet hours open their settings rather than switch off.
+func (a *App) quietItem(cx *core.Scope) core.Node {
+	tick := core.NewSignal(cx, 0)
+	var arm func()
+	arm = func() { cx.AfterFunc(quietTick, func() { tick.Set(tick.GetUntracked() + 1); arm() }) }
+	arm()
+	return derive(a, cx, func() string { tick.Get(); return a.quietText() }, func(cx *core.Scope, text string) core.Node {
+		if text == "" {
+			return nil
+		}
+		return ui.Tooltip{Text: "Notifications are held. Click to turn do not disturb off.", Trigger: ui.Button{TestID: "quiet",
+			Text: text, Icon: lucide.BellOff, Variant: ui.ButtonGhost, Size: ui.SizeSmall, OnPress: a.on(func() {
+				ns := a.settings.Notes()
+				if ns.Quiet && !ns.DND && ns.SnoozeUntil <= a.opts.Now().UnixMilli() {
+					// Quiet hours: open the settings rather than switch them off.
+					a.openSettings("notifications")
+					return
+				}
+				a.setQuiet(false, 0)
+			})}}
+	})
 }
