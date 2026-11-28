@@ -47,6 +47,32 @@ them rather than improvising, whichever agent you are. Start a new one from
 
 ## Code conventions (live — the code exists)
 
+- **The NSGo client** ([ADR-0012](docs/adr/0012-port-the-window-to-nsgo-on-the-shared-kit.md),
+  [plan](docs/plans/nsgo-port.md)). `cmd/pocket-nsgo` is a module of its own on
+  NSGo and frostui's `workspaceui` kit, package `main`: each file holds the
+  state logic of `internal/app`'s file of the same name and its views drawn on
+  NSGo; `react.go`, `root.go`, `shell.go`, `window.go`, `look.go` and
+  `activity.go` are the window. While both clients exist, a fix of the logic
+  lands in both. Rules there:
+  - `App` is plain state on NSGo's engine goroutine. A change calls
+    `a.changed()`; a press handler is `a.on(fn)`; a goroutine hands back with
+    `a.post` (or `a.request`). A region that follows the state is
+    `derive(a, cx, fn, draw)` over a plain value (no pointers into `App`, no
+    funcs), so it builds again only when that value changes; a single text
+    or flag is `a.textOf` / `follow`.
+  - A text field never sits in a region that builds again on unrelated
+    changes: its text is a `*core.Signal[string]` the state keeps.
+  - No color, text size, corner or padding number in a view: the kit's parts
+    and tokens, NSGo's `ui` controls by the kit's control map, and `look.go`'s
+    parts. A fill takes a ground color (`Inset`, `Surface`), never a text
+    color such as `Code`.
+  - The window's keys are commands in `window.go` (`commands()`); the shell's
+    are bound in the shell, the zoom's and Quit's at the root.
+  - Tests start the window headless on `nsgotest` with `harness_test.go`
+    (`startWindow`, `startTeam`, a desktop idiom). Name a test helper with its
+    area's prefix. A fake server answers the reads it does not test (404). `make
+    nsgo-pictures` keeps the window's pictures in `comparison/linux`: look at
+    them after a change of a view.
 - **Layout.** `cmd/pocket` is the program (window, keyring, notifications,
   badge). `internal/pocket` is the server's client and holds no UI:
   `client.go`, `api.go`, `desk.go`, `extras.go`, `shift.go`, `memory.go` (routes),

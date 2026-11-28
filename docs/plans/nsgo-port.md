@@ -23,7 +23,31 @@ follows the [roadmap](roadmap.md)'s Phase 5. The design it builds is
 - **Done when:** the window starts headless on `nsgotest` with the made-up team
   and draws the navigation (`cmd/pocket-nsgo/shell_test.go`). Done 2026-11-28.
 
-## Phase 2 — Parity: every view of the MyGo client on NSGo (L)
+## Phase 2 — Parity: every view of the MyGo client on NSGo (done)
+
+Done 2026-11-28: no view of `cmd/pocket-nsgo` is a stub, the MyGo client's
+tests have their NSGo counterparts, `golangci-lint` finds nothing, `make
+verify`, `make cross` and the pictures (`make nsgo-pictures`) pass. Two bugs
+of the MyGo client are fixed on the way: an extension's command (`/team-shift`)
+went to Pi as a message, and the composer's `/` completion matched nothing
+after the first letters. What the NSGo client does differently, as NSGo has it:
+
+- The terminal: Ctrl or ⌘ with the wheel scrolls (NSGo's terminal takes the
+  wheel), and after an input method composes, the font keys rest until the
+  terminal takes the focus again. Its OSC sequences that reach the desktop
+  (a directory, the clipboard, notifications) are dropped, so a printed path
+  never opens as a file.
+- The artifact web view: a person's click on a link to another site opens in
+  the browser through an injected script and a token; a form a person submits
+  to another site opens nothing; on Linux, frames from other sites are refused.
+  On macOS and Windows the token's bridge is not checked against a hostile page.
+- Avatars are round (NSGo's `ui.Avatar`).
+- The transcript keeps the rows it shows in place as rows come above them,
+  in place of MyGo's held reading place.
+- A press on the chosen file of Changes and files does not preview it again.
+- Opening a thread from Numbers does not open a closed right panel: the kit's
+  shell takes the panel's state only as it is built.
+
 
 Each area's views are drawn again in its file, with the MyGo client's tests
 ported (logic tests as they are, view tests on `nsgotest`).
@@ -56,7 +80,7 @@ ported (logic tests as they are, view tests on `nsgotest`).
   do not disturb, appearance, zoom, the server's facts, GitHub).
 - **Done when:** no view of `cmd/pocket-nsgo` says it is not ported, every test
   of `internal/app` but Arrakis's has its NSGo counterpart, `golangci-lint`
-  finds nothing unused, and `make verify` passes.
+  finds nothing unused, and `make verify` passes. Done.
 
 ## Phase 3 — What Pi Pocket and pi-pocket-team offer that Pocket does not (L)
 
