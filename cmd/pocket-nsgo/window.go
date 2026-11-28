@@ -318,6 +318,8 @@ func (a *App) dialogs() core.Node {
 		a.newPlanDialog(a.ui.cx),
 		a.mergeDialogView(a.ui.cx),
 		a.sessionOwnerDialogs(a.ui.cx),
+		a.resendDialog(a.ui.cx),
+		a.pictureDialog(a.ui.cx),
 	}
 }
 
