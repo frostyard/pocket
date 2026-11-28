@@ -23,11 +23,19 @@ func TestOwnerRoutesSpeakTheServersProtocol(t *testing.T) {
 	two := 2.5
 	routes := []ownerRoute{
 		{"POST", "/api/c/7/extension-commands", `{"commandId":"team.shift","args":"status","requestId":"r1"}`, `{"taskId":41}`,
-			func(c *Client) (any, error) { return c.RunExtensionCommand(context.Background(), 7, "team.shift", "status", "r1") }, 41},
+			func(c *Client) (any, error) {
+				return c.RunExtensionCommand(context.Background(), 7, "team.shift", "status", "r1")
+			}, 41},
 		{"GET", "/api/c/7/trust", "", `{"folder":"/srv/p","trusted":false,"saved":null,"defaultProjectTrust":"ask","folders":["/srv/p/.agents/skills"]}`,
-			func(c *Client) (any, error) { p, err := c.ProjectTrust(context.Background(), 7); return p.Folders[0], err }, "/srv/p/.agents/skills"},
+			func(c *Client) (any, error) {
+				p, err := c.ProjectTrust(context.Background(), 7)
+				return p.Folders[0], err
+			}, "/srv/p/.agents/skills"},
 		{"POST", "/api/c/7/trust", `{"choice":"trust-parent"}`, `{"folder":"/srv/p","trusted":true}`,
-			func(c *Client) (any, error) { p, err := c.SetProjectTrust(context.Background(), 7, TrustParent); return p.Trusted, err }, true},
+			func(c *Client) (any, error) {
+				p, err := c.SetProjectTrust(context.Background(), 7, TrustParent)
+				return p.Trusted, err
+			}, true},
 		{"POST", "/api/c/7/instructions", `{"text":"Be brief"}`, `{"ok":true}`,
 			func(c *Client) (any, error) { return nil, c.SetInstructions(context.Background(), 7, "Be brief") }, nil},
 		{"POST", "/api/c/7/goal", `{"command":"make test"}`, `{"ok":true}`,
@@ -47,13 +55,18 @@ func TestOwnerRoutesSpeakTheServersProtocol(t *testing.T) {
 		{"POST", "/api/c/8/dismiss", `{"at":1700}`, `{"dismissed":false,"newer":true}`,
 			func(c *Client) (any, error) { return c.DismissSubagent(context.Background(), 8, 1700) }, Dismissal{Newer: true}},
 		{"GET", "/api/spend", "", `{"total":3.5,"sessions":[{"id":1,"title":"A","spent":2,"budget":5}],"people":[]}`,
-			func(c *Client) (any, error) { s, err := c.Spend(context.Background()); return *s.Sessions[0].Budget, err }, 5.0},
+			func(c *Client) (any, error) {
+				s, err := c.Spend(context.Background())
+				return *s.Sessions[0].Budget, err
+			}, 5.0},
 		{"POST", "/api/spend", `{"session":"7","budget":2.5}`, `{"ok":true}`,
 			func(c *Client) (any, error) { return nil, c.SetSessionBudget(context.Background(), 7, &two) }, nil},
 		{"POST", "/api/spend", `{"person":"u2","budget":null}`, `{"ok":true}`,
 			func(c *Client) (any, error) { return nil, c.SetPersonBudget(context.Background(), "u2", nil) }, nil},
 		{"POST", "/api/settings", `{"limitWaitHours":6}`, `{"ok":true}`,
-			func(c *Client) (any, error) { return nil, c.SetServerSetting(context.Background(), SettingLimitWaitHours, 6) }, nil},
+			func(c *Client) (any, error) {
+				return nil, c.SetServerSetting(context.Background(), SettingLimitWaitHours, 6)
+			}, nil},
 		{"POST", "/api/x/desk/resolve/1", `{}`, `{"resolved":2}`,
 			func(c *Client) (any, error) { return c.DeskResolve(context.Background(), 1) }, 2},
 	}
