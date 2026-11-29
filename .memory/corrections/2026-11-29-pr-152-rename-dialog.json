@@ -1,0 +1,7 @@
+{
+  "date": "2026-11-29",
+  "scope": "pocket",
+  "correction": "Discard the rename dialog when its account changes and ignore callbacks from dismissed dialogs.",
+  "evidence": "frostyard/pocket#152, application correctness review in frostyard/pocket#146",
+  "promoted_to": "cmd/pocket-nsgo/account_scope_test.go"
+}

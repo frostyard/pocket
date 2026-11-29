@@ -488,17 +488,32 @@ func (a *App) startRename(id int) {
 	a.ui.renaming = &renaming{id: id, draft: core.NewSignal(a.ui.cx, s.DisplayTitle())}
 }
 
+// saveRename renames r's session to its draft and closes the dialog. A
+// dialog the window no longer shows (a sign-out or another account reset it)
+// renames nothing: its session ID belongs to the account it was opened on
+// (#146).
+func (a *App) saveRename(r *renaming) {
+	if r == nil || a.ui.renaming != r {
+		return
+	}
+	a.rename(r.id, r.draft.GetUntracked())
+	a.ui.renaming = nil
+	a.changed()
+}
+
 // renameDialog asks for a session's new name.
 func (a *App) renameDialog(cx *core.Scope) core.Node {
 	r := a.ui.renaming
 	if r == nil {
 		return nil
 	}
-	done := func() { a.ui.renaming = nil; a.changed() }
-	save := func() {
-		a.rename(r.id, r.draft.GetUntracked())
-		done()
+	done := func() {
+		if a.ui.renaming == r {
+			a.ui.renaming = nil
+		}
+		a.changed()
 	}
+	save := func() { a.saveRename(r) }
 	return ui.Dialog{Title: "Rename the session", Open: func() bool { return true }, StyleFunc: workspaceui.DialogPanel(cx),
 		OnOpenChange: func(open bool, _ base.Reason) {
 			if !open {

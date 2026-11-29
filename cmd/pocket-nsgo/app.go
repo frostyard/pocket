@@ -351,6 +351,9 @@ func (a *App) reset() {
 	a.lessons, a.wiki, a.arts, a.terms = lessons{}, wiki{}, artifacts{}, terms{}
 	a.peeks, a.peekIDs, a.asksSeen = map[int]*pocket.Peek{}, nil, nil
 	a.selected = ""
+	// The rename dialog names a session of this account: the next one's
+	// session of the same ID is another conversation (#146).
+	a.ui.renaming = nil
 	a.setBadge(0)
 }
 
