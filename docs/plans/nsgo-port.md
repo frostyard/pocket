@@ -168,6 +168,10 @@ in the right panel's width.
 - `make run`, `make app`, `make install` and the README build and start the
   NSGo client (done 2026-11-28; with no release, MyGo did not stay for one).
 - Its pictures (`cmd/pocket-nsgo/comparison/linux`) are the README's (done).
+- From the owner's first use (2026-11-28): a link in an artifact page opens
+  in the browser again (NSGo held the link to the web view's Access), and In
+  motion is one list in lanes with a filter and keys, in place of a card for
+  each group ([design](../design/pocket.md#places)).
 - **Done when:** the owner uses the NSGo client for a full working day.
 
 ## Phase 5 — MyGo is removed (done)

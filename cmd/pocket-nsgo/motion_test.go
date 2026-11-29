@@ -65,7 +65,7 @@ func TestMotionShowsThreadsByWhoMovesThem(t *testing.T) {
 	app.Find("id:motion-threads")
 	see(t, app, "Waiting on you", "Agents at work", "With the supervisor", "In review", "Plans", "Watching",
 		"frostread v0.6.0: release", "Required checks disabled during the 11-11 GitHub outage", "frostmail#288",
-		"checks 2026-11-14: flathub review answered", "Closed this week", "1 thread")
+		"checks 2026-11-14: flathub review answered", "Closed this week")
 	// The run no thread holds is at work on its own.
 	app.Find("id:motion-runs")
 	see(t, app, "Runs at work", "Plan the Q4 roadmap")
@@ -168,4 +168,67 @@ func TestNumbersRangeReadsAgain(t *testing.T) {
 		t.Fatalf("read from %s for %d days", from, a.desk.dashDays)
 	}
 	app.WaitFor("text:2026-11-06 to 2026-11-12", wait)
+}
+
+// TestMotionFiltersByWordsAndLanes checks the filter: words keep the
+// threads whose id, title, repository, agent or PR has them all, a lane's
+// chip keeps that lane alone, and a filter that keeps nothing says so and
+// clears.
+func TestMotionFiltersByWordsAndLanes(t *testing.T) {
+	app, a := startTeam(t)
+	app.Press("id:place-motion")
+	app.Find("id:motion-threads")
+	app.Find("id:lane-review")
+	app.Press("id:lane-review")
+	app.Find("id:thread-T1450")
+	if app.Exists("id:thread-T1460") || app.Exists("id:motion-runs") || app.Exists("id:lane-head-closed") {
+		t.Fatal("a lane's chip kept other lanes")
+	}
+	// The chip pressed again keeps every lane.
+	app.Press("id:lane-review")
+	app.Find("id:thread-T1460")
+	app.Type("id:motion-filter >> role:textbox", "triage")
+	app.WaitFor("text:1 match for “triage”", wait)
+	app.Find("id:thread-T1450")
+	if app.Exists("id:thread-T1460") || app.Exists("id:thread-T1455") {
+		t.Fatal("the words kept a thread without them")
+	}
+	inspectorDo(app, a, func() {
+		a.clearMotionFilter()
+		a.motionFilter = "sheeana dashboard"
+		a.motionFilterText.Set(a.motionFilter)
+	})
+	app.Find("id:thread-T1460")
+	if app.Exists("id:thread-T1450") {
+		t.Fatal("an agent's name and a word did not both filter")
+	}
+	inspectorDo(app, a, func() { a.motionFilter = "nothing like this"; a.motionFilterText.Set(a.motionFilter) })
+	app.Find("text:No thread matches")
+	app.Press("role:button Clear the filter")
+	app.Find("id:thread-T1460")
+}
+
+// TestMotionKeysChooseAndOpen checks J and K, which step through the
+// threads in the list's order, and Return, which opens the one chosen.
+func TestMotionKeysChooseAndOpen(t *testing.T) {
+	app, a := startTeam(t)
+	app.Press("id:place-motion")
+	app.Find("id:motion-threads")
+	var order []string
+	inspectorDo(app, a, func() { order = a.motionOrder() })
+	if len(order) < 3 || order[0] != "T1461" || order[1] != "T1439" {
+		t.Fatalf("the list's order is %q: what waits on the person first", order)
+	}
+	app.Key("j")
+	app.Key("j")
+	app.Key("k")
+	app.Key("j")
+	if a.threadSel != order[1] {
+		t.Fatalf("chosen %q after J J K J, want %q", a.threadSel, order[1])
+	}
+	inspectorDo(app, a, func() { a.threadSel = "T1460" })
+	app.Key("enter")
+	if a.current != 3 {
+		t.Fatalf("Return opened session %d, want 3", a.current)
+	}
 }

@@ -118,10 +118,20 @@ starts the app with NSGo's dev tool, and `make app` packages it.
   open in a read-only native dialog from asks, reports and events. The file
   route checks containment and size; the reader (NSGo's text view, with
   Pocket's links) loads no images.
-- **In motion** (⌘2) — every thread under way, grouped by who moves it next
-  (agents at work, with the supervisor, in review, plans, watching, parked),
-  each with what its session does now from the server's peek feed, and runs
-  at work that no thread holds. Double-click opens the thread's bound session. The optional Desk `session`
+- **In motion** (⌘2) — every thread under way, in one list read down: lanes
+  by who moves a thread next (waiting on you first, then found work, gone
+  quiet, agents at work, with the supervisor, in review, plans, watching,
+  parked), then the runs at work that no thread holds, then the threads closed
+  this week, folded at the list's end. A row keeps its parts in columns: its
+  state (a spinner while its session works, else its lane's dot), its id, its
+  title and marks (new, check due, its PRs) over what its session does now
+  from the server's peek feed, its agents and when it last moved. The title
+  says how many things are in motion and how many wait on you, over the
+  Desk's counts; a filter keeps the rows whose id, title, repository, agent,
+  PR or step has every word typed (/ focuses it), and a lane's chip keeps that
+  lane alone. J and K choose a thread, Return or a double-click opens its
+  bound session (a plan's thread opens its plan). Running now and the Desk's
+  other lists follow the list (`cmd/pocket-nsgo/motion_page.go`). The optional Desk `session`
   field is authoritative, even when that session is missing locally; only older
   modules without the field use the title-and-agent fallback.
   Warnings above the groups say what the Desk's last GitHub read could not

@@ -161,7 +161,11 @@ func (a *App) runningSection(cx *core.Scope) core.Node {
 		}
 		return b
 	}, func(cx *core.Scope, b board) core.Node {
-		children := []core.Node{core.Text{Content: "Running now", Style: ui.TypeHeading, Role: core.RoleHeader}}
+		aside := ""
+		if n := len(b.Lines); n > 0 {
+			aside = fmt.Sprint(n)
+		}
+		children := []core.Node{quietHeading(cx, "Running now", aside)}
 		if !b.On {
 			return core.View{TestID: "running-now", Style: core.Style{Gap: workspaceui.SpaceS}, Children: children}
 		}

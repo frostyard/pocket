@@ -15,34 +15,9 @@ import (
 	"github.com/frostyard/pocket/internal/pocket"
 )
 
-// In motion is every piece of work under way: the Desk's threads by who
-// moves them next, and runs at work that no thread holds, each with what
-// it does right now.
-
-// motionGroups orders the threads' groups as the page shows them.
-var motionGroups = []struct{ id, title, icon string }{
-	{"need", "Waiting on you", "alarm-clock"},
-	{"found", "Found work", "pocket-desk"},
-	{"stale", "Gone quiet", "pocket-pin"},
-	{"working", "Agents at work", "pocket-agent"},
-	{"odrade", "With the supervisor", "pocket-desk"},
-	{"review", "In review", "pocket-eye"},
-	{"plans", "Plans", "view-list"},
-	{"watching", "Watching", "alarm-clock"},
-	{"parked", "Parked", "pocket-pin"},
-}
-
-// motionIcons are the icons the MyGo client named, as lucide draws them.
-var motionIcons = map[string]func() *core.SVG{
-	"alarm-clock": lucide.AlarmClock, "pocket-desk": lucide.ClipboardList, "pocket-pin": lucide.Pin,
-	"pocket-agent": lucide.Bot, "pocket-eye": lucide.Eye, "view-list": lucide.List,
-	"pocket-sparkle": lucide.Sparkles, "object-select": lucide.CircleCheck,
-}
-
 // The content geometry of In motion, the Shift board and Numbers.
 const (
 	motionWidth  core.Points = 980 // a page's reading width
-	avatarSlot   core.Points = 48  // the room of a row's avatars
 	rowAvatar    core.Points = 24
 	boardAvatar  core.Points = 28
 	headIcon     core.Points = 16
@@ -131,15 +106,6 @@ func motionList(cx *core.Scope, rows []core.Node) core.Node {
 		StyleFunc: func() core.Style { return core.Style{Background: colors.Raised(), BorderColor: colors.Border()} }, Children: children}
 }
 
-// motionLine is text cut to one line, as wide as it may grow.
-func motionLine(cx *core.Scope, text string, style core.Style, dim bool) core.Node {
-	t := core.Text{Content: text, MaxLines: 1, Style: style.Merge(core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)})}
-	if dim {
-		t.StyleFunc = ui.Colored(ui.ColorsOf(cx).Muted)
-	}
-	return t
-}
-
 // motionFold is a card that folds: its head always, its content built
 // only while open.
 func motionFold(cx *core.Scope, testID string, icon func() *core.SVG, heading, subtitle string, open func() bool, set func(bool), content func(*core.Scope) core.Node) core.Node {
@@ -155,56 +121,13 @@ func motionFold(cx *core.Scope, testID string, icon func() *core.SVG, heading, s
 		Content: core.Dynamic(content)}}}
 }
 
-// motionThread is a thread's row as the page shows it, a plain value.
-type motionThread struct {
-	ID, Title, Now, Ago string
-	Agents              []string
-	Fresh, Due, Busy    bool
-	PRs                 []motionPR
-}
-
-// motionPR is an open or ready PR's mark on a thread's row.
-type motionPR struct {
-	Ref  string
-	Tone workspaceui.Tone
-}
-
-// motionThreadOf says what thread th's row shows.
-func (a *App) motionThreadOf(th *pocket.DeskThread) motionThread {
-	row := motionThread{ID: th.ID, Title: th.Title, Agents: th.Agents, Due: dueWatch(th),
-		Fresh: a.desk.seenReady && th.LastEventAt > a.desk.seenBefore, Ago: ago(a.serverNow(), th.LastEventAt.Time())}
-	for _, pr := range th.PRs {
-		if pr.State == "OPEN" || pr.Ready {
-			tone := workspaceui.Accent
-			if pr.Ready || pr.Next == "brian" {
-				tone = workspaceui.Success
-			}
-			row.PRs = append(row.PRs, motionPR{Ref: pr.Ref, Tone: tone})
-		}
+// motionLine is text cut to one line, as wide as it may grow.
+func motionLine(cx *core.Scope, text string, style core.Style, dim bool) core.Node {
+	t := core.Text{Content: text, MaxLines: 1, Style: style.Merge(core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)})}
+	if dim {
+		t.StyleFunc = ui.Colored(ui.ColorsOf(cx).Muted)
 	}
-	now := ""
-	if s := a.sessionForThread(th); s != nil {
-		now = a.lastStep(s.ID)
-		row.Busy = a.stateOf(s) == stateWorking
-	}
-	switch {
-	case now != "":
-		row.Now = truncate(now, 140)
-	case th.Watch != nil:
-		row.Now = "checks " + th.Watch.CheckOn + ": " + th.Watch.Check
-	case len(th.Open) > 0:
-		row.Now = th.Open[0]
-	default:
-		row.Now = th.Repo
-	}
-	return row
-}
-
-// motionStatus is how the Desk's last read went.
-type motionStatus struct {
-	Err, At      string
-	GitHub       []string
-	Has, Loading bool
+	return t
 }
 
 // githubWarnings are the warning lines of the Desk's last GitHub read, as
@@ -290,305 +213,6 @@ func spanWords(ms int64) string {
 		return fmt.Sprintf("%d h", hours)
 	}
 	return fmt.Sprintf("%d d", minutes/60/24)
-}
-
-// motionGroupRows is a group of threads, newest first.
-type motionGroupRows struct {
-	ID, Title, Icon string
-	Threads         []motionThread
-}
-
-// motionRun is a session at work that no thread holds.
-type motionRun struct {
-	ID                int
-	Title, Agent, Now string
-	Subagents         int
-}
-
-// motionRuns are the runs no thread holds, and whether the page has
-// nothing at all to show.
-type motionRuns struct {
-	Runs  []motionRun
-	Empty bool
-}
-
-func (a *App) motionPane(cx *core.Scope) core.Node {
-	head := motionHeader(cx, a.textOf(func() string {
-		v := a.desk.view
-		if v == nil {
-			return ""
-		}
-		return fmt.Sprintf("%d open · %d with agents · %d in review · %d watching · %d of %d count",
-			v.Counts.Open, v.Counts.Agent, v.Counts.Reviewer, v.Counts.Watching, v.Cap.Counted, v.Cap.Cap)
-	}),
-		core.Show{When: follow(a, a.planOwner), Then: func(*core.Scope) core.Node { return button("New plan…", a.on(a.openNewPlan)) }},
-		a.busySpinner(func() bool { return a.desk.loading }, "Reading the Desk"),
-		ui.IconButton{Icon: lucide.RefreshCw, Label: "Read the Desk again", TestID: "motion-refresh", OnPress: a.on(func() {
-			a.loadDesk()
-			a.loadRunning()
-		})},
-	)
-	status := derive(a, cx, func() motionStatus {
-		s := motionStatus{Err: a.desk.err, Has: a.desk.view != nil, Loading: a.desk.loading, At: clock(a.desk.at)}
-		if v := a.desk.view; v != nil {
-			s.GitHub = githubWarnings(v.GitHub)
-		}
-		return s
-	}, func(cx *core.Scope, s motionStatus) core.Node {
-		var out []core.Node
-		switch {
-		case s.Err != "" && s.Has:
-			// Keep what the Desk said last; say quietly that it is old.
-			out = append(out, muted(cx, fmt.Sprintf("Showing the Desk as of %s: the last read failed (%s). Pocket reads it again on its next change.", s.At, s.Err)))
-		case s.Err != "":
-			out = append(out, failed("Reading the Desk", s.Err, a.on(a.loadDesk)))
-		case !s.Has && s.Loading:
-			out = append(out, loading(), muted(cx, "Reading the Desk… it may check GitHub first, which takes a moment."))
-		}
-		for _, line := range s.GitHub {
-			out = append(out, workspaceui.Banner{Tone: workspaceui.Warning, Icon: lucide.TriangleAlert, Text: line})
-		}
-		if len(out) == 0 {
-			return nil
-		}
-		return column(out...)
-	})
-	groups := derive(a, cx, a.motionGroups, func(cx *core.Scope, groups []motionGroupRows) core.Node {
-		var out []core.Node
-		for _, g := range groups {
-			rows := make([]core.Node, 0, len(g.Threads))
-			for _, th := range g.Threads {
-				rows = append(rows, a.threadRow(cx, th))
-			}
-			out = append(out, core.View{TestID: "motion-group-" + g.ID, Style: core.Style{Gap: workspaceui.SpaceS}, Children: []core.Node{
-				motionSection(cx, motionIcons[g.Icon], g.Title, fmt.Sprint(len(g.Threads))), motionList(cx, rows),
-			}})
-		}
-		return core.View{TestID: "motion-threads", Style: core.Style{Gap: workspaceui.SpaceM}, Children: out}
-	})
-	runs := derive(a, cx, a.motionRuns, func(cx *core.Scope, r motionRuns) core.Node {
-		if r.Empty {
-			return empty(lucide.Sparkles, "Nothing in motion", "No run is at work. Start a session, or give an agent a task.")
-		}
-		if len(r.Runs) == 0 {
-			return nil
-		}
-		rows := make([]core.Node, 0, len(r.Runs))
-		for _, s := range r.Runs {
-			rows = append(rows, a.runRow(cx, s))
-		}
-		return core.View{TestID: "motion-runs", Style: core.Style{Gap: workspaceui.SpaceS}, Children: []core.Node{
-			motionSection(cx, motionIcons["pocket-sparkle"], "Runs at work", fmt.Sprint(len(r.Runs))), motionList(cx, rows),
-		}}
-	})
-	extras := derive(a, cx, func() bool { return a.desk.view != nil }, func(cx *core.Scope, has bool) core.Node {
-		if !has {
-			return nil
-		}
-		return stack(a.deskExtras(cx, a.desk.view), a.closedThreads(cx))
-	})
-	return motionPage(head, status, a.supervisorDoor(cx, "", true), a.runningSection(cx), groups, runs, extras)
-}
-
-// motionGroups are the threads by who moves them next, each group newest
-// first; the closed ones fold apart (closedThreads).
-func (a *App) motionGroups() []motionGroupRows {
-	v := a.desk.view
-	if v == nil {
-		return nil
-	}
-	var out []motionGroupRows
-	for _, g := range motionGroups {
-		var threads []*pocket.DeskThread
-		for i := range v.Threads {
-			if motionGroup(&v.Threads[i]) == g.id {
-				threads = append(threads, &v.Threads[i])
-			}
-		}
-		if len(threads) == 0 {
-			continue
-		}
-		slices.SortFunc(threads, func(x, y *pocket.DeskThread) int { return int(y.LastEventAt - x.LastEventAt) })
-		rows := motionGroupRows{ID: g.id, Title: g.title, Icon: g.icon}
-		for _, th := range threads {
-			rows.Threads = append(rows.Threads, a.motionThreadOf(th))
-		}
-		out = append(out, rows)
-	}
-	return out
-}
-
-// motionRuns says what the runs at work that no grouped thread holds
-// show.
-func (a *App) motionRuns() motionRuns {
-	claimed := map[int]bool{}
-	if v := a.desk.view; v != nil {
-		for i := range v.Threads {
-			th := &v.Threads[i]
-			if !slices.ContainsFunc(motionGroups, func(g struct{ id, title, icon string }) bool { return g.id == motionGroup(th) }) {
-				continue
-			}
-			if s := a.sessionForThread(th); s != nil {
-				claimed[s.ID] = true
-			}
-		}
-	}
-	var r motionRuns
-	for i := range a.sessions {
-		s := &a.sessions[i]
-		if a.stateOf(s) != stateWorking || claimed[s.ID] {
-			continue
-		}
-		run := motionRun{ID: s.ID, Title: s.DisplayTitle(), Now: a.lastStep(s.ID)}
-		if run.Now == "" {
-			run.Now = a.homePath(s.Cwd)
-		}
-		run.Now = truncate(run.Now, 140)
-		if p := a.agentOf(s); p != nil {
-			run.Agent = p.ID
-		}
-		if s.Subagents != nil {
-			run.Subagents = s.Subagents.Working
-		}
-		r.Runs = append(r.Runs, run)
-	}
-	r.Empty = a.desk.view == nil && len(r.Runs) == 0 && !a.desk.loading
-	return r
-}
-
-// pressThread chooses a thread; a double press opens its session, or
-// the plan of a plan's thread.
-func (a *App) pressThread(id string, clicks int) {
-	a.threadSel = id
-	if clicks < 2 {
-		return
-	}
-	th := a.desk.thread(id)
-	if th == nil {
-		return
-	}
-	if th.Origin == "plan" {
-		a.openPlan(id)
-	} else if s := a.sessionForThread(th); s != nil {
-		a.open(s.ID)
-	}
-}
-
-// threadRow is a thread in a dense list: who, what, what it does now.
-func (a *App) threadRow(cx *core.Scope, th motionThread) core.Node {
-	colors := ui.ColorsOf(cx)
-	id := th.ID
-	var avatars []core.Node
-	for i, ag := range th.Agents {
-		if i == 2 {
-			break
-		}
-		avatars = append(avatars, a.agentAvatar(cx, ag, rowAvatar))
-	}
-	head := []core.Node{core.Text{Content: id, Style: ui.TypeCode, StyleFunc: ui.Colored(colors.Muted)}}
-	if th.Fresh {
-		head = append(head, pill("new", workspaceui.Accent))
-	}
-	head = append(head, motionLine(cx, th.Title, ui.TypeLabel, false))
-	if th.Due {
-		head = append(head, pill("check due", workspaceui.Warning))
-	}
-	for _, pr := range th.PRs {
-		head = append(head, pill(shortRef(pr.Ref), pr.Tone))
-	}
-	var now []core.Node
-	if th.Busy {
-		now = append(now, ui.Spinner{Size: smallSpinner, Label: "Working"})
-	}
-	now = append(now, motionLine(cx, th.Now, ui.TypeCaption, true))
-	return base.Button{Label: id + " " + th.Title, TestID: "thread-" + id,
-		Selected: follow(a, func() bool { return a.threadSel == id }),
-		OnPress:  func(e core.PressEvent) { a.pressThread(id, e.Clicks); a.changed() },
-		Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceM,
-			Padding: core.Symmetric(workspaceui.SpaceS, workspaceui.SpaceM)},
-		StyleFunc: workspaceui.SoftRows(cx),
-		Children: []core.Node{
-			core.View{Style: core.Style{Direction: core.Row, Width: core.Pt(avatarSlot), FlexShrink: 0}, Children: avatars},
-			core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: workspaceui.SpaceXS}, Children: []core.Node{
-				core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceS, MinWidth: core.Pt(0)}, Children: head},
-				core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceS, MinWidth: core.Pt(0)}, Children: now},
-			}},
-			muted(cx, th.Ago),
-		}}
-}
-
-// shortRef shortens owner/name#12 to name#12.
-func shortRef(ref string) string {
-	if i := strings.Index(ref, "/"); i >= 0 {
-		return ref[i+1:]
-	}
-	return ref
-}
-
-// runRow is a session at work that no thread holds.
-func (a *App) runRow(cx *core.Scope, s motionRun) core.Node {
-	colors := ui.ColorsOf(cx)
-	id := s.ID
-	who := ui.Icon(lucide.MessageSquare, rowAvatar, colors.Muted)
-	if s.Agent != "" {
-		who = a.agentAvatar(cx, s.Agent, rowAvatar)
-	}
-	children := []core.Node{
-		core.View{Style: core.Style{Direction: core.Row, Width: core.Pt(avatarSlot), FlexShrink: 0}, Children: []core.Node{who}},
-		core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: workspaceui.SpaceXS}, Children: []core.Node{
-			motionLine(cx, s.Title, ui.TypeLabel, false),
-			core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceS, MinWidth: core.Pt(0)}, Children: []core.Node{
-				ui.Spinner{Size: smallSpinner, Label: "Working"},
-				motionLine(cx, s.Now, ui.TypeCaption, true),
-			}},
-		}},
-	}
-	if s.Subagents > 0 {
-		children = append(children, core.View{Label: plural(s.Subagents, "subagent works", "subagents work"),
-			Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceXS}, Children: []core.Node{
-				ui.Icon(lucide.Workflow, headIcon, colors.Accent), pill(fmt.Sprint(s.Subagents), workspaceui.Accent),
-			}})
-	}
-	return base.Button{Label: "Open " + s.Title, TestID: fmt.Sprint("run-", id), OnPress: func(core.PressEvent) { a.open(id); a.changed() },
-		Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceM,
-			Padding: core.Symmetric(workspaceui.SpaceS, workspaceui.SpaceM)},
-		StyleFunc: workspaceui.SoftRows(cx), Children: children}
-}
-
-// closedThreads is the threads closed this week, folded: their rows are
-// built only while the fold is open.
-func (a *App) closedThreads(cx *core.Scope) core.Node {
-	return derive(a, cx, func() []motionThread {
-		v := a.desk.view
-		if v == nil {
-			return nil
-		}
-		var closed []*pocket.DeskThread
-		for i := range v.Threads {
-			if v.Threads[i].Group() == "closed" {
-				closed = append(closed, &v.Threads[i])
-			}
-		}
-		slices.SortFunc(closed, func(x, y *pocket.DeskThread) int { return int(closedAt(y) - closedAt(x)) })
-		rows := make([]motionThread, 0, len(closed))
-		for _, th := range closed {
-			rows = append(rows, a.motionThreadOf(th))
-		}
-		return rows
-	}, func(cx *core.Scope, closed []motionThread) core.Node {
-		if len(closed) == 0 {
-			return nil
-		}
-		return motionFold(cx, "closed-threads", motionIcons["object-select"], "Closed this week", plural(len(closed), "thread", "threads"),
-			follow(a, func() bool { return a.closedOpen }), func(open bool) { a.closedOpen = open; a.changed() },
-			func(cx *core.Scope) core.Node {
-				rows := make([]core.Node, 0, len(closed))
-				for _, th := range closed {
-					rows = append(rows, a.threadRow(cx, th))
-				}
-				return motionList(cx, rows)
-			})
-	})
 }
 
 func closedAt(t *pocket.DeskThread) pocket.Millis {
@@ -764,7 +388,7 @@ func (a *App) boardBody(cx *core.Scope, v boardView) core.Node {
 	}
 	if len(v.Done) > 0 {
 		done := v.Done
-		out = append(out, motionFold(cx, "board-done", motionIcons["object-select"], "Done", plural(len(done), "shift", "shifts"),
+		out = append(out, motionFold(cx, "board-done", lucide.CircleCheck, "Done", plural(len(done), "shift", "shifts"),
 			follow(a, func() bool { return a.boardDoneOpen }), func(open bool) { a.boardDoneOpen = open; a.changed() },
 			func(cx *core.Scope) core.Node {
 				rows := make([]core.Node, 0, len(done))

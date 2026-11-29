@@ -62,6 +62,12 @@ func (a *App) commands() []command {
 	inInbox := func() (bool, string) {
 		return a.current == 0 && (a.selected == "" || a.selected == "x:inbox"), "The Inbox is not shown"
 	}
+	inList := func() (bool, string) {
+		if ok, _ := a.inMotion(); ok {
+			return true, ""
+		}
+		return inInbox()
+	}
 	needs := func(on *bool, why string) func() (bool, string) { return func() (bool, string) { return *on, why } }
 	out := []command{
 		{id: "new", title: "New Session", group: "Sessions", icon: lucide.Plus, keys: "mod+n", run: a.newSessionHere},
@@ -90,8 +96,14 @@ func (a *App) commands() []command {
 				}
 				a.newTerminal(place)
 			}},
-		{id: "inbox-next", title: "Next in the Inbox", group: "Inbox", keys: "j", when: core.KeyNotEditing, unlisted: true, enabled: inInbox, run: func() { a.moveInbox(1) }},
-		{id: "inbox-prev", title: "Previous in the Inbox", group: "Inbox", keys: "k", when: core.KeyNotEditing, unlisted: true, enabled: inInbox, run: func() { a.moveInbox(-1) }},
+		// J and K step through the list shown: the Inbox's or In motion's.
+		{id: "inbox-next", title: "Next in the List", group: "Go to", keys: "j", when: core.KeyNotEditing, unlisted: true, enabled: inList, run: func() { a.moveList(1) }},
+		{id: "inbox-prev", title: "Previous in the List", group: "Go to", keys: "k", when: core.KeyNotEditing, unlisted: true, enabled: inList, run: func() { a.moveList(-1) }},
+		{id: "motion-filter", title: "Filter In Motion", group: "In Motion", icon: lucide.Search, keys: "/", when: core.KeyNotEditing, enabled: a.inMotion, run: func() {
+			if a.motionFilterRef != nil {
+				a.motionFilterRef.Focus()
+			}
+		}},
 		{id: "next-waiting", title: "Next Session That Needs You", group: "Go to", icon: lucide.Hand, keys: "mod+shift+a", run: a.nextWaiting},
 		{id: "switcher", title: "Go to Session…", group: "Go to", icon: lucide.Search, keys: "mod+p", run: func() { a.ui.palette.sessions.Set(true); a.ui.palette.open.Set(true) }},
 		{id: "stop", title: "Stop the Run", group: "Session", icon: lucide.CircleStop, keys: "escape", when: core.KeyNotEditing, enabled: busy, run: a.stop},

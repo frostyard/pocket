@@ -65,8 +65,8 @@ them rather than improvising, whichever agent you are. Start a new one from
   Activity), `look.go` (the parts every place draws with), `activity.go`
   (Activity's log); `app.go` (state, events), `derived.go` (cached Inbox,
   session states and thread matches), `conn.go` (the link), `sidebar.go`,
-  `inbox.go`, `core_memory.go` (Pi Pocket lessons), `motion.go` (In motion,
-  Shift board, Numbers), `board_actions.go`, `meter.go`, `agent_cost.go`,
+  `inbox.go`, `core_memory.go` (Pi Pocket lessons), `motion_page.go` (In
+  motion), `motion.go` (Shift board, Numbers), `board_actions.go`, `meter.go`, `agent_cost.go`,
   `numbers.go`, `merge.go` and `merge_journal.go` (Approve + merge and
   Settings > GitHub), `desk.go`, `desk_actions.go`, `desk_extras.go`,
   `desk_refs.go`, `desk_files.go`, `plans.go`, `new_plan.go`,

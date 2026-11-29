@@ -20,9 +20,10 @@ func TestPicturesMotion(t *testing.T) {
 	})}
 	app.Press("id:place-motion")
 	app.Find("id:motion-threads")
+	app.Screenshot("motion")
 	app.Press("role:button Closed this week")
 	app.Press("id:thread-T1455")
-	app.Screenshot("motion")
+	app.Screenshot("motion-chosen")
 	app.Press("id:place-board")
 	app.Find("id:board")
 	app.Press("id:board-details-145")

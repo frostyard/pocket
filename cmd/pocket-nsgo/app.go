@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nsgo-dev/nsgo/core"
+
 	"github.com/frostyard/pocket/internal/config"
 	"github.com/frostyard/pocket/internal/github"
 	"github.com/frostyard/pocket/internal/pocket"
@@ -125,11 +127,18 @@ type App struct {
 	// asksSeen are the Desk asks already known, so only new ones notify.
 	asksSeen map[string]bool
 
-	inboxSel      string
-	deskFile      *deskFile
-	threadSel     string
-	closedOpen    bool
-	boardDoneOpen bool
+	inboxSel   string
+	deskFile   *deskFile
+	threadSel  string
+	closedOpen bool
+	// motionLane is the lane In motion's filter keeps, "" for all, and
+	// motionFilter the words it filters by, which motionFilterText, the
+	// field's text, mirrors; motionFilterRef is the field.
+	motionLane       string
+	motionFilter     string
+	motionFilterText *core.Signal[string]
+	motionFilterRef  *core.Ref
+	boardDoneOpen    bool
 
 	// selected is what the sidebar shows chosen: "s:<id>", "a:<agent>",
 	// or "" for the overview.
