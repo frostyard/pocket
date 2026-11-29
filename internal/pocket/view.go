@@ -55,14 +55,20 @@ func NewView() *View {
 	return &View{Entries: map[int]*Entry{}}
 }
 
-// Apply merges an update into v, as the web app's mergeView does.
+// Apply merges an update into v, as the web app's mergeView does. A full view
+// of the same conversation, as after a reconnect, keeps the whole entries loaded before.
 func (v *View) Apply(u *ViewUpdate) error {
 	same := v.Conversation.ID == u.Conversation.ID
 	if u.Full || !same {
-		live := v.Live
+		live, entries := v.Live, v.Entries
 		*v = View{Entries: map[int]*Entry{}, Rev: v.Rev + 1, LiveRev: v.LiveRev + 1}
 		if same {
 			v.Live = live // the delta below may go on from it
+			for id, entry := range entries {
+				if !entry.Partial {
+					v.Entries[id] = entry
+				}
+			}
 		}
 	}
 	v.Conversation = u.Conversation

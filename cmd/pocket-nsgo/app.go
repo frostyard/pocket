@@ -420,6 +420,11 @@ func (a *App) handle(ev pocket.Event) {
 				}
 			}
 		}
+		// A session chosen before hello can differ from the one the stream
+		// URL named. Switch the open connection to the chosen session.
+		if a.current != a.link.named {
+			a.switchTo(a.current)
+		}
 	case "pip":
 		var pip *struct {
 			ID int `json:"id"`

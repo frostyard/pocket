@@ -193,3 +193,83 @@ func TestViewMergesTheGoal(t *testing.T) {
 		t.Fatalf("null kept the goal %+v: %v", v.Goal, err)
 	}
 }
+
+// TestReconnectKeepsLoadedHistory checks that reconnecting keeps the earlier messages already loaded.
+func TestReconnectKeepsLoadedHistory(t *testing.T) {
+	const count = 84
+	order := make([]int, count)
+	entries := make([]Entry, count)
+	for i := range order {
+		id := i + 1
+		order[i] = id
+		if i%2 == 0 {
+			entries[i] = Entry{ID: id, Kind: "user", Text: "question"}
+		} else {
+			entries[i] = Entry{ID: id, Kind: "assistant", Blocks: []Block{{Type: "text", Text: "reply"}}}
+		}
+	}
+	v := NewView()
+	u := &ViewUpdate{Full: true, Conversation: Conversation{ID: 7}, Entries: entries[2:], Order: order}
+	if err := v.Apply(u); err != nil {
+		t.Fatal(err)
+	}
+	v.AddEarlier(entries[:2])
+	if err := v.Apply(u); err != nil {
+		t.Fatal(err)
+	}
+	if v.Entries[1] == nil || v.Entries[2] == nil {
+		t.Fatal("reconnect dropped loaded entries 1 and 2")
+	}
+	if rows := len(v.Rows()); rows != count {
+		t.Fatalf("rows = %d, want %d", rows, count)
+	}
+	if before, missing := v.Earliest(); missing {
+		t.Fatalf("reconnect left history before entry %d missing", before)
+	}
+}
+
+// TestFullViewDropsHeldPartialEntries checks that a full view does not carry old partial entries.
+func TestFullViewDropsHeldPartialEntries(t *testing.T) {
+	v := NewView()
+	if err := v.Apply(update(t, `{"full":true,"conversation":{"id":7},"order":[1,2],"entries":[{"id":1,"kind":"user","partial":true},{"id":2,"kind":"user"}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Apply(update(t, `{"full":true,"conversation":{"id":7},"order":[1,2],"entries":[{"id":2,"kind":"user"}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if v.Entries[1] != nil {
+		t.Fatalf("full view kept a held partial entry: %+v", v.Entries[1])
+	}
+}
+
+// TestFullViewOfOtherConversationStartsEmpty checks that a full view does not carry entries from another conversation.
+func TestFullViewOfOtherConversationStartsEmpty(t *testing.T) {
+	v := NewView()
+	if err := v.Apply(update(t, `{"full":true,"conversation":{"id":7},"order":[1,5],"entries":[{"id":1,"kind":"user"},{"id":5,"kind":"user","text":"old session"}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Apply(update(t, `{"full":true,"conversation":{"id":8},"order":[5],"entries":[{"id":5,"kind":"user","text":"new session","partial":true}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if e := v.Entries[5]; len(v.Entries) != 1 || e == nil || e.Text != "new session" {
+		t.Fatalf("want only entry 5 from the new session; got %d entries, entry 5 = %+v", len(v.Entries), e)
+	}
+}
+
+// TestFullViewDropsEntriesLeftOutOfOrder checks that a full view prunes entries not in its order.
+func TestFullViewDropsEntriesLeftOutOfOrder(t *testing.T) {
+	v := NewView()
+	if err := v.Apply(update(t, `{"full":true,"conversation":{"id":7},"order":[1,2],"entries":[{"id":1,"kind":"user"},{"id":2,"kind":"user"}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	held := v.Entries
+	if err := v.Apply(update(t, `{"full":true,"conversation":{"id":7},"order":[2],"entries":[{"id":2,"kind":"user"}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if v.Entries[1] != nil {
+		t.Fatalf("full view kept entry 1 outside the new order: %+v", v.Entries[1])
+	}
+	if held[1] == nil {
+		t.Fatal("full view pruned the old entry map instead of a copy")
+	}
+}

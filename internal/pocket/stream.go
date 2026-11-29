@@ -19,6 +19,13 @@ import (
 // Context), and light entries made whole in the next update.
 const Protocol = 5
 
+// streamQuiet is how long a connection can send nothing (no headers or data)
+// before it counts as dead: five of the server's 15-second ping intervals.
+const streamQuiet = 75 * time.Second
+
+// errStreamQuiet reports that the connection ended because it sent nothing.
+var errStreamQuiet = errors.New("the event stream sent nothing for 75 seconds")
+
 // NewTabID returns an ID for one window's connection.
 func NewTabID() string {
 	b := make([]byte, 12)
@@ -41,7 +48,8 @@ type StreamOptions struct {
 // Events opens the event stream and calls handle for each event until the
 // connection ends or ctx is done. It returns why the connection ended;
 // ErrSignedOut when the server refused the credential. It returns the
-// retry delay the server asked for, 0 when it named none.
+// retry delay the server asked for, 0 when it named none. A connection that
+// sends neither headers nor data for 75 seconds ends with an error.
 func (c *Client) Events(ctx context.Context, opts StreamOptions, handle func(Event)) (time.Duration, error) {
 	q := url.Values{}
 	q.Set("tab", opts.Tab)
@@ -52,32 +60,20 @@ func (c *Client) Events(ctx context.Context, opts StreamOptions, handle func(Eve
 	if opts.Notify {
 		q.Set("embedder", "notify")
 	}
-	req, err := c.request(ctx, http.MethodGet, "/api/events?"+q.Encode(), nil)
+	sctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	req, err := c.request(sctx, http.MethodGet, "/api/events?"+q.Encode(), nil)
 	if err != nil {
 		return 0, err
 	}
 	req.Header.Set("Accept", "text/event-stream")
-	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == http.StatusUnauthorized {
-		return 0, ErrSignedOut
-	}
-	if resp.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("the event stream answered %s", resp.Status)
-	}
-	// A stream that goes quiet for longer than the server's pings (every
-	// 15 s) would leave it is dead: a sleeping laptop, a tunnel that
-	// dropped it. Every read, pings included, counts as life.
+	// Watch for silence before the response headers and during the stream.
+	// The headers and every body read, pings included, count as life.
 	alive := make(chan struct{}, 1)
-	r := newSSEReader(activity{resp.Body, alive})
 	done := make(chan struct{})
 	defer close(done)
+	t := time.NewTimer(streamQuiet)
 	go func() {
-		const quiet = 75 * time.Second
-		t := time.NewTimer(quiet)
 		defer t.Stop()
 		for {
 			select {
@@ -90,18 +86,43 @@ func (c *Client) Events(ctx context.Context, opts StreamOptions, handle func(Eve
 					default:
 					}
 				}
-				t.Reset(quiet)
+				t.Reset(streamQuiet)
 			case <-t.C:
-				_ = resp.Body.Close()
+				cancel(errStreamQuiet)
 				return
 			}
 		}
 	}()
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+		if errors.Is(context.Cause(sctx), errStreamQuiet) {
+			return 0, errStreamQuiet
+		}
+		return 0, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	select {
+	case alive <- struct{}{}:
+	default:
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		return 0, ErrSignedOut
+	}
+	if resp.StatusCode != http.StatusOK {
+		return 0, fmt.Errorf("the event stream answered %s", resp.Status)
+	}
+	r := newSSEReader(activity{resp.Body, alive})
 	for {
 		ev, err := r.Next()
 		if err != nil {
 			if ctx.Err() != nil {
 				return r.retry, ctx.Err()
+			}
+			if errors.Is(context.Cause(sctx), errStreamQuiet) {
+				return r.retry, errStreamQuiet
 			}
 			return r.retry, err
 		}

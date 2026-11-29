@@ -19,6 +19,8 @@ type link struct {
 	tab    string
 	// streamID names the open connection for /api/switch, from hello.
 	streamID string
+	// named is the conversation the stream URL named; hello compares it with a.current.
+	named int
 	// gen counts connections; events of an older one are dropped.
 	gen int
 	// switchSeq numbers switches, as the web app does.
@@ -112,7 +114,8 @@ func (a *App) openStream(ctx context.Context) {
 	a.link.switching = 0
 	gen := a.link.gen
 	client := a.link.client
-	opts := pocket.StreamOptions{Tab: a.link.tab, Conversation: a.current, Notify: true}
+	a.link.named = a.current
+	opts := pocket.StreamOptions{Tab: a.link.tab, Conversation: a.link.named, Notify: true}
 	go func() {
 		retry, err := client.Events(ctx, opts, func(ev pocket.Event) {
 			a.post(func() {

@@ -45,7 +45,7 @@ func TestLive(t *testing.T) {
 	app.WaitUntil(liveWait, func() bool { return len(a.view.Rows()) >= before+2 && !a.view.Live.Busy })
 	app.Settle()
 	app.Screenshot("live-replied")
-	if !app.Exists("label:Message Pi") && !strings.Contains(liveTexts(t, app), "Message Pi") {
+	if !app.Exists("id:composer") {
 		t.Errorf("no composer in %q", liveTexts(t, app))
 	}
 	app.Post(a.disconnect)
@@ -101,7 +101,11 @@ func TestLiveDemo(t *testing.T) {
 	app.Post(func() { a.open(welcome); a.changed() })
 	app.WaitUntil(liveWait, func() bool { return a.view.Conversation.ID == welcome && len(a.tr.items) > 0 })
 	app.Post(func() { a.send("Please fix the bug where sign-in loops", ""); a.changed() })
-	app.WaitUntil(liveWait, func() bool { return a.view.Live.Busy && len(a.view.Live.Tools) > 0 })
+	// The demo's tools end in milliseconds, so the run can end before a
+	// frame sees it busy. The picture then shows the end of the run.
+	app.WaitUntil(liveWait, func() bool {
+		return (a.view.Live.Busy && len(a.view.Live.Tools) > 0) || (!a.view.Live.Busy && shows("Want me to open a PR"))
+	})
 	app.Screenshot("demo-working")
 	app.WaitUntil(liveWait, func() bool { return !a.view.Live.Busy && shows("Want me to open a PR") })
 	app.Settle()

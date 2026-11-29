@@ -1,0 +1,7 @@
+{
+  "date": "2026-11-29",
+  "scope": "client",
+  "correction": "When a Settings value moves into prefs to survive a dialog rebuild, reset it on open if the NSGo control previously started fresh on each opening.",
+  "evidence": "frostyard/pocket#143, cross-review by anthropic/claude-sonnet-5-5 of 645ed3f51b2bc56b2e5ed1a7851b3021867015d9 (finding 1); issue #139",
+  "promoted_to": "cmd/pocket-nsgo/server_settings_test.go TestSettingsOpenWithoutLastSearch"
+}

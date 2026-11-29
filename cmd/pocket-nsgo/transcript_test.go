@@ -346,7 +346,7 @@ func TestEditPatch(t *testing.T) {
 // The live row shows the reply being written as it streams, a breathing
 // Working… while nothing else shows Pi at work, and a wait for a usage
 // limit.
-func TestLiveRowStreams(t *testing.T) {
+func TestTranscriptLiveRowStreams(t *testing.T) {
 	app, a := sessionWindow(t, &pocket.Entry{ID: 1, Kind: "user", Text: "Go"})
 	shown(app, a, func() { a.view.Live = pocket.Live{Busy: true}; a.view.LiveRev++ })
 	app.Find("id:live-row")

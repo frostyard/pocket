@@ -22,6 +22,8 @@ type prefs struct {
 	page      *core.Signal[string]
 	quietFrom *core.Signal[string]
 	quietTo   *core.Signal[string]
+	// query is the Settings search, kept across a rebuild of the dialog.
+	query *core.Signal[string]
 	// server are the server's settings being changed; spend is Settings >
 	// Spend (spend.go).
 	server serverEdits
@@ -48,6 +50,8 @@ const (
 func (a *App) openSettings(page string) {
 	a.ui.settingsPage = page
 	a.syncPrefs()
+	// Each opening starts without a search, as when the dialog owned its query.
+	a.prefs.query.Set("")
 	// Spend is read again each time Settings opens.
 	a.prefs.spend.stale = true
 	a.ui.settingsOpen.Set(true)
@@ -57,6 +61,9 @@ func (a *App) openSettings(page string) {
 // now: a change of account brings its own.
 func (a *App) syncPrefs() {
 	ns := a.settings.Notes()
+	if a.prefs.query == nil {
+		a.prefs.query = core.NewSignal(a.ui.cx, "")
+	}
 	if a.prefs.page == nil {
 		a.prefs.page = core.NewSignal(a.ui.cx, a.ui.settingsPage)
 		a.prefs.quietFrom = core.NewSignal(a.ui.cx, ns.QuietFrom)
@@ -70,6 +77,18 @@ func (a *App) syncPrefs() {
 
 // closeSettings closes the Settings dialog.
 func (a *App) closeSettings() { a.ui.settingsOpen.Set(false) }
+
+// serverShape is what decides Settings > Server's rows: the facts shown,
+// and whether the server's settings and the owner's controls show.
+type serverShape struct {
+	Facts        []fact
+	Hello, Owner bool
+}
+
+// serverShape is the shape of Settings > Server now.
+func (a *App) serverShape() serverShape {
+	return serverShape{Facts: a.serverFacts(), Hello: a.hello != nil, Owner: a.serverOwner()}
+}
 
 // settingsDialog draws the Settings dialog while it is open: NSGo's
 // settings view, its categories, rows and search, on the kit's panel.
@@ -89,18 +108,20 @@ func (a *App) settingsDialog(cx *core.Scope) core.Node {
 		},
 		Children: []core.Node{core.View{StyleFunc: func() core.Style {
 			return core.Style{Width: core.Pt(width()), Height: core.Pt(min(settingsHeight, env.Window().Height*.85)), MinHeight: core.Pt(0), FlexShrink: 1}
-		}, Children: []core.Node{ui.Settings{TestID: "pocket-settings", Title: "Settings", Category: a.prefs.page,
-			SearchLabel: "Search settings", SearchPlaceholder: "Search", ResultsTitle: "Results", EmptyText: "No setting matches.",
-			OnClose: a.closeSettings, CloseLabel: "Close settings",
-			Narrow: func() bool { return width() < settingsNarrow },
-			Categories: []ui.SettingsCategory{
-				a.notificationSettings(cx),
-				a.appearanceSettings(),
-				a.serverSettings(cx),
-				a.spendSettings(cx),
-				a.githubSettingsPage(),
-				a.aboutSettings(),
-			}}}}}}
+		}, Children: []core.Node{derive(a, cx, a.serverShape, func(cx *core.Scope, _ serverShape) core.Node {
+			return ui.Settings{TestID: "pocket-settings", Title: "Settings", Category: a.prefs.page, Query: a.prefs.query,
+				SearchLabel: "Search settings", SearchPlaceholder: "Search", ResultsTitle: "Results", EmptyText: "No setting matches.",
+				OnClose: a.closeSettings, CloseLabel: "Close settings",
+				Narrow: func() bool { return width() < settingsNarrow },
+				Categories: []ui.SettingsCategory{
+					a.notificationSettings(cx),
+					a.appearanceSettings(),
+					a.serverSettings(cx),
+					a.spendSettings(cx),
+					a.githubSettingsPage(),
+					a.aboutSettings(),
+				}}
+		})}}}}
 }
 
 // noteSettings are the notification settings of now: the account's, which a

@@ -290,3 +290,83 @@ func TestPicturesServerSettings(t *testing.T) {
 	app.Settle()
 	app.Screenshot("settings-spend-limit")
 }
+
+const serverSettingsOwnerHello = `{"connection":"new","user":{"id":"u1","name":"Test owner","role":"owner"},"server":{"pocketVersion":"0.30.1","approvalRule":"others"}}`
+
+// TestServerSettingsFollowHello checks that the open Server page gains the owner and controls after hello.
+func TestServerSettingsFollowHello(t *testing.T) {
+	app, a := startWindow(t, testOptions(t), func(a *App) {
+		teamFixture(a)
+		a.hello = nil
+		a.conn.State = connConnecting
+	})
+	remember(t, app, a)
+	w := settingsAt(t, a, "server")
+	inspectorDo(app, a, func() {
+		a.handle(pocket.Event{Name: "hello", Data: []byte(serverSettingsOwnerHello)})
+	})
+	if !app.Exists("id:approval-rule") || !w.HasText("Test owner (owner)") {
+		t.Errorf("open Settings > Server did not get the owner or approval control from hello; got %q", w.Texts())
+	}
+}
+
+// TestSettingsSearchSurvivesHello checks that the query and its field survive hello.
+func TestSettingsSearchSurvivesHello(t *testing.T) {
+	app, a := startWindow(t, testOptions(t), func(a *App) {
+		teamFixture(a)
+		a.hello = nil
+		a.conn.State = connConnecting
+	})
+	remember(t, app, a)
+	w := settingsAt(t, a, "server")
+	const search = "label:Search settings"
+	const query = "Test owner"
+	app.Type(search, query)
+	inspectorDo(app, a, func() {
+		a.handle(pocket.Event{Name: "hello", Data: []byte(serverSettingsOwnerHello)})
+	})
+	var saved string
+	inspectorDo(app, a, func() { saved = a.prefs.query.GetUntracked() })
+	if saved != query {
+		t.Errorf("saved Settings query = %q, want %q", saved, query)
+	}
+	if got := app.Find(search).Text; got != query {
+		t.Errorf("visible Settings query = %q, want %q", got, query)
+	}
+	if !w.HasText("Test owner (owner)") {
+		t.Errorf("search did not find the owner from hello; got %q", w.Texts())
+	}
+}
+
+// TestSettingsOpenWithoutLastSearch checks that reopening Settings clears the search and shows the requested page.
+func TestSettingsOpenWithoutLastSearch(t *testing.T) {
+	app, a := startWindow(t, testOptions(t), teamFixture)
+	remember(t, app, a)
+	settingsAt(t, a, "server")
+	const search = "label:Search settings"
+	const query = "Sign out"
+	app.Type(search, query)
+	if got := app.Find(search).Text; got != query {
+		t.Fatalf("Settings query = %q, want %q", got, query)
+	}
+	inspectorDo(app, a, a.closeSettings)
+
+	w := settingsAt(t, a, "github")
+	if got := app.Find(search).Text; got != "" {
+		t.Errorf("reopened Settings kept search %q, want empty", got)
+	}
+	if !app.Exists("id:settings-github-keyring") || w.HasText("Results") {
+		t.Errorf("reopened Settings did not show the GitHub page; got %q", w.Texts())
+	}
+}
+
+// TestSettingsKeepWithoutShapeChange checks that an unrelated update keeps the search field.
+func TestSettingsKeepWithoutShapeChange(t *testing.T) {
+	a, w := startServerSettings(t, "owner", &serverSettingsFake{})
+	const search = "label:Search settings"
+	before := w.app.Find(search).ID
+	inspectorDo(w.app, a, func() {}) // an unrelated revision
+	if got := w.app.Find(search).ID; got != before {
+		t.Errorf("unrelated revision rebuilt the Settings search field: ID %d to %d", before, got)
+	}
+}
