@@ -301,15 +301,18 @@ func (a *App) usageSection(cx *core.Scope) core.Node {
 		return u
 	}, func(cx *core.Scope, u usage) core.Node {
 		colors, kit := ui.ColorsOf(cx), workspaceui.ColorsOf(cx)
+		// Each tile starts at the width of its text and grows to fill its
+		// line: tiles that do not fit in the pane's width wrap to a
+		// second line, and their values stay whole.
 		tiles := make([]core.Node, 0, len(u.Stats))
 		for _, st := range u.Stats {
 			tiles = append(tiles, core.View{TestID: "usage-" + strings.ToLower(st[0]),
-				Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Padding: core.Symmetric(workspaceui.SpaceS, workspaceui.SpaceM),
+				Style: core.Style{FlexGrow: 1, MinWidth: core.Pt(0), Padding: core.Symmetric(workspaceui.SpaceS, workspaceui.SpaceM),
 					CornerRadius: ui.RadiusControl, BorderWidth: 1},
 				StyleFunc: func() core.Style { return core.Style{Background: kit.Panel(), BorderColor: colors.Border()} },
 				Children:  []core.Node{caption(st[0]), oneLine(st[1], ui.TypeLabel)}})
 		}
-		children := []core.Node{core.View{Style: core.Style{Direction: core.Row, Gap: workspaceui.SpaceS}, Children: tiles}}
+		children := []core.Node{core.View{Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: workspaceui.SpaceS}, Children: tiles}}
 		if g := u.Context; g != nil {
 			children = append(children, meter("Context", g.Detail, g.Share, g.Tone))
 		}

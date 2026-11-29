@@ -424,13 +424,18 @@ func choiceChosen(value, label string, multiple bool) bool {
 	return slices.Contains(strings.Split(value, "\n"), label)
 }
 
-func toggleChoice(value, label string, multiple bool) string {
+// toggleChoice chooses label, or takes it back on a field of several
+// choices. The value keeps the labels of chosen choices alone: a choice
+// replaces an own answer, as typing an own answer replaces the choices.
+func toggleChoice(value, label string, multiple bool, choices []pocket.AskChoice) string {
 	if !multiple {
 		return label
 	}
 	var parts []string
-	if value != "" {
-		parts = strings.Split(value, "\n")
+	for _, part := range strings.Split(value, "\n") {
+		if slices.ContainsFunc(choices, func(ch pocket.AskChoice) bool { return ch.Label == part }) {
+			parts = append(parts, part)
+		}
 	}
 	if i := slices.Index(parts, label); i >= 0 {
 		parts = slices.Delete(parts, i, i+1)
@@ -1032,20 +1037,22 @@ func (a *App) askForm(cx *core.Scope, ap pocket.Approval, busy bool) []core.Node
 		}
 		parts = append(parts, body(field.Label))
 		if len(field.Choices) > 0 {
+			other := vals[name]
+			if slices.ContainsFunc(field.Choices, func(ch pocket.AskChoice) bool { return choiceChosen(other, ch.Label, field.Multiple) }) {
+				other = ""
+			}
+			sig := core.NewSignal(cx, other)
 			var choices []core.Node
 			for _, ch := range field.Choices {
 				chosen := follow(a, func() bool { return choiceChosen(vals[name], ch.Label, field.Multiple) })
 				choices = append(choices, a.choiceButton(cx, ch, chosen, busy, func() {
-					vals[name] = toggleChoice(vals[name], ch.Label, field.Multiple)
+					// A choice replaces the own answer, and the field shows it.
+					vals[name] = toggleChoice(vals[name], ch.Label, field.Multiple, field.Choices)
+					sig.Set("")
 				}))
 			}
 			parts = append(parts, core.View{Style: core.Style{Gap: workspaceui.SpaceXS}, Children: choices})
 			if field.Other {
-				other := vals[name]
-				if slices.ContainsFunc(field.Choices, func(ch pocket.AskChoice) bool { return choiceChosen(other, ch.Label, field.Multiple) }) {
-					other = ""
-				}
-				sig := core.NewSignal(cx, other)
 				parts = append(parts, ui.Input{Label: "Other answer", Placeholder: firstNonEmpty(field.Placeholder, "Or type an answer"),
 					Disabled: disabled, Value: sig.Get, OnChange: func(v string) { sig.Set(v); vals[name] = v; a.changed() }})
 			}

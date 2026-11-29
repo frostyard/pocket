@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
 
@@ -194,6 +196,39 @@ func TestBoardRetryKeyIgnoresDisplayFactsAndShowsLaunchPass(t *testing.T) {
 	notices := strings.Join(toastTexts(a), "\n")
 	if !strings.Contains(notices, "may have been applied") || !strings.Contains(notices, "Check failed") {
 		t.Fatalf("missing operation notices: %s", notices)
+	}
+}
+
+// A board change keys its request with the server's clock: a desktop
+// clock 11 minutes fast still makes a key the Desk takes, which refuses a
+// key more than 10 minutes ahead of its own clock (frostyard/pocket#140).
+func TestBoardKeyUsesServerClock(t *testing.T) {
+	app, a := startTeam(t)
+	sup := 7
+	a.desk.board = &pocket.Board{Supervisor: &sup, Rows: []pocket.BoardRow{{ID: 2, Rev: 3, State: "proposed"}}}
+	a.skew = -11 * time.Minute // the desktop clock is 11 minutes ahead
+	keys := make(chan string, 1)
+	a.link.client.HTTP = &http.Client{Transport: motionRoutes(func(r *http.Request) (*http.Response, error) {
+		if r.Method == "POST" {
+			var body struct{ Key string }
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error(err)
+			}
+			keys <- body.Key
+			return reply(r, `{"text":"picked"}`), nil
+		}
+		return reply(r, `{"supervisor":7,"rows":[{"id":2,"rev":4,"state":"picked"}]}`), nil
+	})}
+	row := a.desk.board.Rows[0]
+	a.boardOp("pick", &row, nil)
+	app.WaitUntil(wait, func() bool { return !a.desk.boardBusy && !a.desk.boardLoading })
+	key := <-keys
+	ms, err := strconv.ParseInt(strings.SplitN(key, "-", 2)[0], 10, 64)
+	if err != nil {
+		t.Fatalf("the key %q has no time: %v", key, err)
+	}
+	if off := time.Duration(ms-a.serverNow().UnixMilli()) * time.Millisecond; off > time.Minute || off < -time.Minute {
+		t.Fatalf("the key's time is %s off the server's clock: the Desk refuses a key over 10 minutes ahead", off)
 	}
 }
 

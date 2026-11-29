@@ -221,3 +221,47 @@ func TestAskFormAnswers(t *testing.T) {
 		t.Fatalf("Answer sent %q", got)
 	}
 }
+
+// A named choice replaces an own answer on a field of several choices, and
+// an own answer replaces the choices: Pocket sends what the card shows,
+// never the replaced text with the choices (frostyard/pocket#129).
+func TestAskNamedChoiceReplacesOther(t *testing.T) {
+	answers := make(chan string, 2)
+	app, a := startDocks(t, dockWidthPt, 900, func(a *App) {
+		a.current = 7
+		a.view = pocket.NewView()
+		a.view.Approvals = []pocket.Approval{
+			{ID: "ask2", Tool: "ask", Form: &pocket.AskForm{Title: "Which scope?", Fields: []pocket.AskField{
+				{Name: "scope", Label: "Scope", Choices: []pocket.AskChoice{{Label: "Repository"}, {Label: "Composer"}}, Other: true, Multiple: true},
+			}}},
+			{ID: "ask3", Tool: "ask", Form: &pocket.AskForm{Title: "Which part?", Fields: []pocket.AskField{
+				{Name: "scope", Label: "Part", Choices: []pocket.AskChoice{{Label: "Inbox"}, {Label: "Board"}}, Other: true, Multiple: true},
+			}}},
+		}
+		a.link.client.HTTP = &http.Client{Transport: approvalsHTTP(answers)}
+	}, conversationDocks)
+	other := "label:Other answer >> nth=0"
+	app.Type(other, "The docs")
+	app.Press("role:button Repository")
+	app.Press("role:button Composer")
+	if got := a.composer.answers["ask2"]["scope"]; got != "Repository\nComposer" {
+		t.Fatalf("the choices keep the own answer: %q", got)
+	}
+	if got := app.Find(other).Text; got != "" {
+		t.Fatalf("the own answer still shows %q after a choice replaced it", got)
+	}
+	// Typing an own answer replaces the choices.
+	app.Type("label:Other answer >> nth=1", "Inbox")
+	app.Press("role:button Board")
+	app.Type("label:Other answer >> nth=1", "The rail")
+	if got := a.composer.answers["ask3"]["scope"]; got != "The rail" {
+		t.Fatalf("the own answer keeps the choices: %q", got)
+	}
+	if app.Find("role:button Board").Props.Selected {
+		t.Fatal("the choice still shows chosen after an own answer replaced it")
+	}
+	app.Press("role:button Answer >> nth=0")
+	if got := <-answers; got != "ask2 allow Repository\nComposer" {
+		t.Fatalf("Answer sent %q, want the chosen choices alone", got)
+	}
+}

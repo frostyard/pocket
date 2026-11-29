@@ -1197,22 +1197,15 @@ func callStatus(cx *core.Scope, s stepState) core.Node {
 	return ui.Icon(lucide.Check, trMarkSize, colors.Up)
 }
 
-// clipText keeps the start and the end of a long text.
-func clipText(text string) string {
-	text = strings.TrimRight(text, "\n")
-	if len(text) > 20000 {
-		text = text[:10000] + "\n…\n" + text[len(text)-10000:]
-	}
-	return text
-}
-
-// codeBox shows text in the code face, scrolled within most points.
+// codeBox shows text in the code face, scrolled within most points. It
+// shows the whole text: the server shortens what the view sends, and a
+// text longer than that is one the person read in full with Show all.
 func codeBox(cx *core.Scope, text string, most core.Points) core.Node {
 	colors := ui.ColorsOf(cx)
 	return core.Scroll{Style: core.Style{MaxHeight: core.Pt(most), CornerRadius: ui.RadiusSmall, Overflow: core.Hidden},
 		StyleFunc: func() core.Style { return core.Style{Background: colors.Inset()} },
 		Children: []core.Node{core.Scroll{Horizontal: true, Children: []core.Node{
-			core.Text{Content: clipText(text), Selectable: core.SelectableOn,
+			core.Text{Content: strings.TrimRight(text, "\n"), Selectable: core.SelectableOn,
 				Style:     ui.TypeCode.Merge(core.Style{WhiteSpace: core.WhiteSpaceNoWrap, Padding: core.Symmetric(workspaceui.SpaceS, workspaceui.SpaceM)}),
 				StyleFunc: ui.Colored(colors.Code)},
 		}}}}

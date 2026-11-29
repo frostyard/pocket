@@ -416,7 +416,9 @@ func (a *App) boardChange(op string, row *pocket.BoardRow, launch []pocket.Board
 	}
 	key := a.desk.boardKeys[signature]
 	if key == "" {
-		key = boardKey(a.opts.Now())
+		// The Desk refuses a key whose time is more than 10 minutes ahead of
+		// its own clock: the key takes the server's time, not the desktop's.
+		key = boardKey(a.serverNow())
 		a.desk.boardKeys[signature] = key
 	}
 	client := a.link.client
