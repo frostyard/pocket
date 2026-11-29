@@ -178,17 +178,19 @@ func pickFiles(cx *core.Scope) func(context.Context) ([]string, error) {
 
 // saveFile shows the system's save dialog from a worker for data: it is
 // written to a private temporary file, which the dialog copies where the
-// person chooses.
+// person chooses. The file stays until the dialog answers, even when ctx
+// ends first: the dialog may still be open and copy it (#148).
 func saveFile(cx *core.Scope) func(context.Context, SaveFileOptions, []byte) (bool, error) {
 	return func(ctx context.Context, spec SaveFileOptions, data []byte) (bool, error) {
 		dir, err := os.MkdirTemp("", "pocket-save-")
 		if err != nil {
 			return false, err
 		}
-		defer func() { _ = os.RemoveAll(dir) }()
+		remove := func() { _ = os.RemoveAll(dir) }
 		name := filepath.Base(firstNonEmpty(spec.Name, "pocket-file"))
 		tmp := filepath.Join(dir, name)
 		if err := os.WriteFile(tmp, data, 0o600); err != nil {
+			remove()
 			return false, err
 		}
 		type answer struct {
@@ -198,6 +200,7 @@ func saveFile(cx *core.Scope) func(context.Context, SaveFileOptions, []byte) (bo
 		ch := make(chan answer, 1)
 		cx.Post(func() {
 			cx.SaveFile(core.SaveOptions{Name: name, Path: tmp, Data: data}, func(saved bool, _ string, err error) {
+				remove()
 				ch <- answer{saved, err}
 			})
 		})

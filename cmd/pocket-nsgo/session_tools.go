@@ -33,7 +33,7 @@ func (a *App) sessionOperation(op string) {
 	s := &sessionOperation{busy: true}
 	a.sessionOp = s
 	var fork int
-	var saved bool
+	var data []byte
 	save := a.opts.SaveFile
 	a.requestWithin(2*time.Minute, op, func(ctx context.Context, c *pocket.Client) error {
 		switch op {
@@ -44,14 +44,11 @@ func (a *App) sessionOperation(op string) {
 		case "New context":
 			return c.ResetContext(ctx, id)
 		case "Export session":
-			data, err := c.Export(ctx, id)
-			if err != nil {
-				return err
-			}
 			if save == nil {
 				return fmt.Errorf("file saving is unavailable")
 			}
-			saved, err = save(ctx, SaveFileOptions{Name: fmt.Sprintf("session-%d.md", id), Title: "Export session", Filter: "Markdown", Extensions: []string{"md"}}, data)
+			var err error
+			data, err = c.Export(ctx, id)
 			return err
 		}
 		return fmt.Errorf("unknown session operation")
@@ -59,25 +56,45 @@ func (a *App) sessionOperation(op string) {
 		if a.sessionOp != s {
 			return
 		}
-		s.busy = false
-		if err != nil {
-			a.toast(op + ": " + err.Error())
+		if op == "Export session" && err == nil {
+			// The export keeps its deadline; the save dialog after it
+			// waits on the person with none (#148).
+			var saved bool
+			a.choose("Saving the export", func(ctx context.Context) error {
+				var err error
+				saved, err = save(ctx, SaveFileOptions{Name: fmt.Sprintf("session-%d.md", id), Title: "Export session", Filter: "Markdown", Extensions: []string{"md"}}, data)
+				return err
+			}, func(err error) { a.sessionOpDone(s, op, id, view, err, 0, saved) })
 			return
 		}
-		if op == "Fork session" && fork > 0 {
-			if a.view == view && a.current == id {
-				a.open(fork)
-			} else {
-				a.toast(fmt.Sprintf("Fork created: session %d", fork))
-			}
-		}
-		if op == "Export session" && saved {
-			a.toast("Session exported")
-		}
-		if op == "New context" {
-			a.toast("New context started")
-		}
+		a.sessionOpDone(s, op, id, view, err, fork, false)
 	})
+}
+
+// sessionOpDone ends session operation s, op on session id, with what it
+// answered: the fork it made from view, or whether the export was saved.
+func (a *App) sessionOpDone(s *sessionOperation, op string, id int, view *pocket.View, err error, fork int, saved bool) {
+	if a.sessionOp != s {
+		return
+	}
+	s.busy = false
+	if err != nil {
+		a.toast(op + ": " + err.Error())
+		return
+	}
+	if op == "Fork session" && fork > 0 {
+		if a.view == view && a.current == id {
+			a.open(fork)
+		} else {
+			a.toast(fmt.Sprintf("Fork created: session %d", fork))
+		}
+	}
+	if op == "Export session" && saved {
+		a.toast("Session exported")
+	}
+	if op == "New context" {
+		a.toast("New context started")
+	}
 }
 
 // Search all text represented by a loaded row, including folded calls/results.

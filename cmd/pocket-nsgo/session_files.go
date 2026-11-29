@@ -116,15 +116,7 @@ func (a *App) downloadSessionFile() {
 		return
 	}
 	s.busy = true
-	var saved bool
-	a.requestWithin(2*time.Minute, "Downloading file", func(ctx context.Context, c *pocket.Client) error {
-		data, err := c.Download(ctx, s.session, selected)
-		if err != nil {
-			return err
-		}
-		saved, err = save(ctx, SaveFileOptions{Name: path.Base(strings.ReplaceAll(selected, "\\", "/")), Title: "Save file"}, data)
-		return err
-	}, func(err error) {
+	finish := func(err error, saved bool) {
 		if a.files != s {
 			return
 		}
@@ -134,6 +126,25 @@ func (a *App) downloadSessionFile() {
 		} else if saved {
 			a.toast("File saved")
 		}
+	}
+	// The download keeps its deadline; the save dialog after it waits on the
+	// person with none (#148).
+	var data []byte
+	a.requestWithin(2*time.Minute, "Downloading file", func(ctx context.Context, c *pocket.Client) error {
+		var err error
+		data, err = c.Download(ctx, s.session, selected)
+		return err
+	}, func(err error) {
+		if err != nil || a.files != s {
+			finish(err, false)
+			return
+		}
+		var saved bool
+		a.choose("Saving file", func(ctx context.Context) error {
+			var err error
+			saved, err = save(ctx, SaveFileOptions{Name: path.Base(strings.ReplaceAll(selected, "\\", "/")), Title: "Save file"}, data)
+			return err
+		}, func(err error) { finish(err, saved) })
 	})
 }
 func (s *sessionFiles) changedPath(file string) string {
