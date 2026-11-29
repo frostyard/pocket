@@ -149,13 +149,19 @@ func (w *nsgoWeb) message(data string) {
 	}
 }
 
-// openLink opens u in the browser.
+// openLink opens u in the browser. The page's message and window request
+// arrive in the view's owner, and NSGo holds OpenURL to the Access of the
+// owner it runs in, which artifactAccess is there: it lets the view load
+// pages and nothing else, so the link opens from the window's own scope,
+// after the frame.
 func (w *nsgoWeb) openLink(u string) {
-	if w.open != nil {
-		w.open(u)
-		return
-	}
-	w.cx.OpenURL(u, nil)
+	w.cx.Post(func() {
+		if w.open != nil {
+			w.open(u)
+			return
+		}
+		w.cx.OpenURL(u, nil)
+	})
 }
 
 // linkScript runs in each page before its own scripts. A person's click

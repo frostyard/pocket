@@ -334,6 +334,27 @@ func TestWebViewOpensClickedLinksInTheBrowser(t *testing.T) {
 	}
 }
 
+// TestWebViewLinksReachThePlatform checks a clicked link and a window a
+// person asked for on the way the app takes them without Options.OpenURL:
+// NSGo's OpenURL, which holds a call to the Access of the owner it runs
+// in. The page's message arrives in the web view's owner, whose Access
+// lets it load pages only, so the link must leave that owner first.
+func TestWebViewLinksReachThePlatform(t *testing.T) {
+	app, a, web, _ := startWeb(t)
+	app.Post(func() { a.opts.OpenURL = nil })
+	app.WaitUntil(wait, func() bool { return lastLoad(app) == notesPage })
+	app.PostMessageFrom("id:artifact-webview", notesPage, true, linkTag+web.token+":https://example.net/docs")
+	v := app.FindMounted("id:artifact-webview")
+	ev := v.Web.OpenWindowEvent(core.WebWindowRequest{URL: "https://example.org/help", UserInitiated: true})
+	ev.ID = v.ID
+	app.Report(ev)
+	want := []string{"https://example.net/docs", "https://example.org/help"}
+	app.WaitUntil(wait, func() bool { return len(app.OpenedURLs) >= len(want) })
+	if !slices.Equal(app.OpenedURLs, want) {
+		t.Errorf("the platform opened %q, want %q", app.OpenedURLs, want)
+	}
+}
+
 // TestWebViewSignOutDeletesTheCookie checks that a sign-out deletes the
 // sign-in cookie and blanks the view, which then lets its pages go
 // nowhere but about: pages.

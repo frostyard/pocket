@@ -1,0 +1,7 @@
+{
+  "date": "2026-11-28",
+  "scope": "nsgo",
+  "correction": "A link a page in a held web view asks to open (its link message, a window a person asked for) must leave the web view owner before OpenURL: NSGo holds OpenURL to the Access of the owner it runs in, and the artifact view's Access lets it load pages only, so the link opened nothing. A test of it must go through the platform's OpenURL (nsgotest's OpenedURLs), not Options.OpenURL, which skips the gate.",
+  "evidence": "Owner report on the NSGo port branch bk/port-pocket-nsgo-9ee673, 2026-11-28: clicking a link in an artifact page opened no browser",
+  "promoted_to": "cmd/pocket-nsgo/artifacts_test.go TestWebViewLinksReachThePlatform"
+}
