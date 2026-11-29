@@ -1,0 +1,7 @@
+{
+  "date": "2026-11-29",
+  "scope": "pocket",
+  "correction": "An error of a request whose URL holds a secret (an invite's /join/<code>) must not copy the error's text: Go's *url.Error quotes the URL, and its inner error can quote a Location header the server sent. Report the host and the kind of failure from typed checks (transportFailure in internal/pocket/client.go).",
+  "evidence": "frostyard/pocket#141 cross-review by openai/gpt-6.2-sol at acc033d: unwrapping *url.Error still showed the code through a malformed Location header",
+  "promoted_to": "internal/pocket/client_test.go TestInviteErrorHidesTheCode/malformed_redirect"
+}

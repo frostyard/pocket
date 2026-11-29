@@ -6,12 +6,15 @@ package pocket
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 )
@@ -122,12 +125,8 @@ func redeemInvite(ctx context.Context, joinURL, name string) (string, error) {
 	resp, err := hc.Do(req)
 	if err != nil {
 		// The URL holds the invite's code, still valid: the error names
-		// the host only (#138).
-		var ue *url.Error
-		if errors.As(err, &ue) {
-			err = ue.Err
-		}
-		return "", fmt.Errorf("reaching %s: %w", req.URL.Host, err)
+		// the host and the kind of failure only (#138).
+		return "", fmt.Errorf("reaching %s: %s", req.URL.Host, transportFailure(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
@@ -144,6 +143,36 @@ func redeemInvite(ctx context.Context, joinURL, name string) (string, error) {
 		return "", errors.New("this invite has expired or was already used")
 	}
 	return "", fmt.Errorf("the server answered %s to the invite", resp.Status)
+}
+
+// transportFailure says what kind of failure err of an HTTP request is,
+// in words that never copy the request's URL or a text the server sent (a
+// Location header that does not parse is quoted in its error).
+func transportFailure(err error) string {
+	var dns *net.DNSError
+	var op *net.OpError
+	var cert *tls.CertificateVerificationError
+	var ue *url.Error
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "the sign-in was cancelled"
+	case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ue) && ue.Timeout()):
+		return "no answer in time"
+	case errors.As(err, &dns):
+		return "the host name does not resolve"
+	case errors.As(err, &cert):
+		return "the server's certificate is not trusted"
+	case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF):
+		return "the server closed the connection (EOF)"
+	case errors.As(err, &op):
+		why := op.Op
+		var sys *os.SyscallError
+		if errors.As(op.Err, &sys) {
+			why += ": " + sys.Err.Error()
+		}
+		return "the connection failed (" + why + ")"
+	}
+	return "the request failed"
 }
 
 // APIError is a non-2xx answer from the API.

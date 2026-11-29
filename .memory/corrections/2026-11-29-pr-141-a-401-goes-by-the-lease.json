@@ -1,0 +1,7 @@
+{
+  "date": "2026-11-29",
+  "scope": "nsgo",
+  "correction": "A GitHub job's 401 invalidates the generation of the lease it took, whatever sign-in era the job started in: a job that started before Sign out can lease the next sign-in's pair. Only the sign-in reset of an ended sign-in waits on the job's era (jobErr in cmd/pocket-nsgo/merge.go).",
+  "evidence": "frostyard/pocket#141 cross-review by openai/gpt-6.2-sol at acc033d: the era check came before Invalidate, so an old job's 401 on the new pair left that pair usable",
+  "promoted_to": "cmd/pocket-nsgo/merge_signin_test.go TestOldJob401InvalidatesItsLease"
+}

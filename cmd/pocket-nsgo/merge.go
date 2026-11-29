@@ -524,13 +524,17 @@ func (a *App) ghPump() {
 					case err != nil:
 						it.prev, it.readErr = nil, err.Error()
 					default:
-						it.prev, it.readErr = nil, "the GitHub sign-in changed during the read: close and open again"
+						it.prev, it.readErr = nil, staleRead
 					}
 				}
 			}
 		})
 	}
 }
+
+// staleRead is a dialog row's error when the sign-in changed after or
+// during its read.
+const staleRead = "the GitHub sign-in changed since the read: close and open again"
 
 // refused marks the pair of that job's generation spent on a 401: an older
 // generation changes nothing, and the next lease refreshes.
@@ -1816,14 +1820,20 @@ func (a *App) signInEnded() {
 }
 
 // jobErr takes a job's error: a 401 invalidates that generation, and an
-// ended sign-in stops the feature until the person signs in again. A job
-// of an earlier sign-in era changes nothing: the sign-in now is another,
-// and its device code stays (#134).
+// ended sign-in stops the feature until the person signs in again. An
+// ended sign-in that a job of an earlier sign-in era found changes
+// nothing: the sign-in now is another, and its device code stays (#134).
 func (a *App) jobErr(err error, tokenGen, era int) {
-	if err == nil || era != a.gh.signInEra {
+	if err == nil {
 		return
 	}
+	// A 401 goes by the lease's generation, whatever the era: a job that
+	// started before a Sign out can lease the next sign-in's pair, and the
+	// source ignores an older generation.
 	if a.refused(err, tokenGen) {
+		return
+	}
+	if era != a.gh.signInEra {
 		return
 	}
 	if errors.Is(err, github.ErrSignIn) || errors.Is(err, github.ErrNotSignedIn) {
@@ -1832,9 +1842,17 @@ func (a *App) jobErr(err error, tokenGen, era int) {
 }
 
 // dropPreviews forgets the previews of owner's PRs, and the reads of them
-// still in flight.
+// still in flight. The open dialog's rows of owner that a read ended lose
+// their preview too: no confirmation rests on it (#132).
 func (a *App) dropPreviews(owner string) {
 	a.gh.epoch[owner]++
+	if d := a.gh.dialog; d != nil && !d.started {
+		for _, it := range d.items {
+			if it.ref.Owner == owner && !it.reading {
+				it.prev, it.readErr = nil, staleRead
+			}
+		}
+	}
 	for key := range a.gh.previews {
 		if r, ok := ghRef(key); ok && r.Owner == owner {
 			delete(a.gh.previews, key)

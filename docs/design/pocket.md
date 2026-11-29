@@ -679,8 +679,9 @@ leave the shell less than 720 points of width.
   with `X-Pocket: 1`. The sign-in field masks the link. Public HTTP links
   require a clear-text credential warning and confirmation before any
   request; localhost and literal private or loopback addresses are exempt.
-  An invite that fails in transport names the host and the failure, never
-  the link's code. Sign out deletes the token; a keyring that keeps it
+  An invite that fails in transport names the host and the kind of
+  failure (from typed checks, never the error's text), never the link's
+  code. Sign out deletes the token; a keyring that keeps it
   says so on the sign-in screen.
 - **Events:** one SSE connection per window
   (`/api/events?p=5&embedder=notify`); the session shown changes in place
@@ -808,8 +809,9 @@ leave the shell less than 720 points of width.
     and no button releases it. At exit Pocket waits at most 35 seconds for
     a refresh or a keyring write. A job keeps the sign-in era it started
     in (Sign in, Cancel, Sign out and an ended sign-in each start a new
-    one): an error of an earlier era changes nothing of the sign-in now,
-    so a new code and its poll stay.
+    one): an ended sign-in that a job of an earlier era found changes
+    nothing of the sign-in now, so a new code and its poll stay; a 401
+    still marks the generation of the job's own lease spent.
   - **Cards** (`cmd/pocket-nsgo/merge.go`): each ready card whose `ref` parses
     and whose owner (`bketelsen`, `frostyard`) is ready (the App installed
     there, not suspended, with its permissions) gets a
@@ -826,7 +828,8 @@ leave the shell less than 720 points of width.
     the ref (any owner), and a ref that does not parse gets no button.
   - **Dialog:** the confirm dialog reads each PR again and lists its ref,
     title, head and method; a read that a 401 or a Sign out made old ends
-    its row's wait with an error, never with a preview. Its 1 button (**Approve + merge as bketelsen**,
+    its row's wait with an error, never with a preview, and the rows that
+    a read already ended lose their preview when the previews drop. Its 1 button (**Approve + merge as bketelsen**,
     **Approve + merge N as bketelsen**, or **I read the diff at abc1234:
     approve + merge**) is the only path that starts a mutation. The dialog
     keeps the server and user the window showed when it opened (and each
