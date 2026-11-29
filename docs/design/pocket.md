@@ -684,8 +684,11 @@ leave the shell less than 720 points of width.
   with `/api/switch`; until its `switched` event, that connection's session
   events are about the session left. A new connection names the session
   shown itself, so it starts with no pending switch, and a switch answer
-  from an older connection or sign-in is ignored. Live messages come as deltas, a whole view brings only
-  the newest rows (earlier ones load on demand), light entries are made
+  from an older connection or sign-in is ignored. A session chosen before
+  the connection's `hello` is switched to at that `hello`, when it is not
+  the one the connection named. Live messages come as deltas, a whole view brings only
+  the newest rows (earlier ones load on demand; a whole view of the same
+  session, as after a reconnect, keeps the earlier rows loaded before), light entries are made
   whole in the next update. `pocket.View.Apply` is a port of the web app's
   `mergeView`. Peeks (`/api/peeks`) give each waiting or working session's
   last steps.
@@ -939,8 +942,8 @@ leave the shell less than 720 points of width.
 - **Activity** (⌘J) logs the connection, every command Pocket sends, and any
   field the server sent in a shape Pocket does not read.
 - The stream reconnects with a growing wait (the server's `retry`, doubling
-  to 30 s, with jitter); a stream silent past 75 seconds (five of the server's 15 s pings)
-  counts as dead. A rejected token, on the stream or any ordinary route, signs out and shows
+  to 30 s, with jitter); a stream that sends nothing, no headers and no data, for 75 seconds
+  (five of the server's 15 s pings) counts as dead. A rejected token, on the stream or any ordinary route, signs out and shows
   the sign-in screen. Route answers from a previous sign-in are ignored.
 - Every stream hello refreshes the team and its lessons, and the artifacts
   if already loaded. Artifacts refresh on entry and once a minute while the

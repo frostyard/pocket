@@ -184,6 +184,78 @@ var reconnectModes = []struct {
 	}},
 }
 
+// TestReconnectSelectionBeforeHello checks that hello switches to the session chosen while connecting.
+func TestReconnectSelectionBeforeHello(t *testing.T) {
+	f := newFakeStreams()
+	a, loop := requestApp(t, f.transport)
+	t.Cleanup(func() { loop.Post(a.disconnect); loop.Flush() })
+	loop.Post(func() {
+		a.link.tab = "tab"
+		a.setSessions([]pocket.Session{{ID: 1}, {ID: 7}})
+		a.conn.State = connConnected
+		a.open(1)
+		a.reconnectNow()
+	})
+	first := f.next(t, loop)
+	if !strings.Contains(first.query, "c=1") {
+		t.Fatalf("the connection must name session 1: %q", first.query)
+	}
+	loop.Post(func() { a.open(7) })
+	loop.Flush()
+	if a.link.switching != 0 {
+		t.Fatal("a selection before hello must wait for the connection ID")
+	}
+	select {
+	case <-f.switches:
+		t.Fatal("a switch went out before hello")
+	default:
+	}
+
+	first.send(t, "hello", `{"connection":"new","user":{"id":"u1"}}`)
+	answer := f.nextSwitch(t, loop)
+	loop.Flush()
+	if a.link.switching == 0 || a.current != 7 {
+		t.Fatalf("hello did not start switching to session 7: switching %d, current %d", a.link.switching, a.current)
+	}
+	seq := a.link.switchSeq
+	answer <- nil
+	first.send(t, "switched", fmt.Sprintf(`{"seq":%d}`, seq))
+	first.send(t, "view", fullView7)
+	loop.RunUntil(t, func() bool { return a.view.Conversation.ID == 7 })
+	if a.loading != 0 {
+		t.Fatalf("the view left session %d loading", a.loading)
+	}
+}
+
+// TestHelloOnNamedSessionSendsNoSwitch checks that hello does not switch an unchanged selection.
+func TestHelloOnNamedSessionSendsNoSwitch(t *testing.T) {
+	f := newFakeStreams()
+	a, loop := requestApp(t, f.transport)
+	t.Cleanup(func() { loop.Post(a.disconnect); loop.Flush() })
+	loop.Post(func() {
+		a.link.tab = "tab"
+		a.setSessions([]pocket.Session{{ID: 1}})
+		a.conn.State = connConnected
+		a.open(1)
+		a.reconnectNow()
+	})
+	first := f.next(t, loop)
+	if !strings.Contains(first.query, "c=1") {
+		t.Fatalf("the connection must name session 1: %q", first.query)
+	}
+	first.send(t, "hello", `{"connection":"new","user":{"id":"u1"}}`)
+	first.send(t, "view", strings.Replace(fullView7, `"conversation":{"id":7}`, `"conversation":{"id":1}`, 1))
+	loop.RunUntil(t, func() bool { return a.view.Conversation.ID == 1 })
+	select {
+	case <-f.switches:
+		t.Fatal("hello sent a switch to the session the stream already named")
+	default:
+	}
+	if a.link.switching != 0 {
+		t.Fatal("hello started a switch to the session the stream already named")
+	}
+}
+
 // The switch POST succeeds, its "switched" event is lost with the
 // connection, and the replacement connection's full view must show.
 func TestSwitchSucceededAcknowledgmentLost(t *testing.T) {
