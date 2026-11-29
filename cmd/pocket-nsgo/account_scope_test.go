@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -265,5 +266,63 @@ func TestAccountChangeSignsOutTheWebView(t *testing.T) {
 	}
 	if a.arts.shown != "" {
 		t.Errorf("the first user's artifact page is still the shown one: %q", a.arts.shown)
+	}
+}
+
+// TestAccountScopeClosesTheRenameDialog opens the rename dialog on one
+// account's session 7, signs out and in as another account, and submits the
+// dialog the window had: the new account's session 7 keeps its name, and no
+// rename reaches its server (#146). The same holds when a hello names
+// another user on the sign-in the window already has.
+func TestAccountScopeClosesTheRenameDialog(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		swap func(t *testing.T, a *App, loop *uiLoop, rt routeTransport)
+	}{
+		{"sign-out", func(t *testing.T, a *App, loop *uiLoop, rt routeTransport) {
+			a.signedOut("the sign-in was rotated")
+			signInWith(t, a, loop, serverOne, "u2", rt)
+		}},
+		{"same sign-in", func(t *testing.T, a *App, loop *uiLoop, rt routeTransport) {
+			a.link.client.HTTP = &http.Client{Transport: rt}
+			helloAs(a, "u2")
+			a.setSessions(scopeSessions(7))
+			loop.Flush()
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, loop := scopeApp(t, t.TempDir())
+			signInTo(t, a, loop, serverOne, "u1")
+			a.startRename(7)
+			r := a.ui.renaming
+			if r == nil {
+				t.Fatal("the rename dialog did not open")
+			}
+			r.draft.Set("first account's name")
+
+			var mu sync.Mutex
+			var renames []string
+			tc.swap(t, a, loop, func(req *http.Request) (*http.Response, error) {
+				if req.Method == http.MethodPost && req.URL.Path == "/api/sessions/7" {
+					mu.Lock()
+					renames = append(renames, req.URL.Path)
+					mu.Unlock()
+				}
+				return reply(req, `{}`), nil
+			})
+			if a.ui.renaming != nil {
+				t.Fatal("the rename dialog stayed open for the next account")
+			}
+			a.saveRename(r)
+			loop.Flush()
+			mu.Lock()
+			defer mu.Unlock()
+			if len(renames) != 0 {
+				t.Fatalf("the old dialog renamed the next account's session: %v", renames)
+			}
+			if got := a.byID[7].Title; got != "Session" {
+				t.Fatalf("session 7 shows %q, want its own name", got)
+			}
+		})
 	}
 }
