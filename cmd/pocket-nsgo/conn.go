@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/frostyard/pocket/internal/pocket"
@@ -180,7 +181,13 @@ func (a *App) signedOut(why string) {
 	a.link.client = nil
 	a.signOutWeb()
 	if server != "" {
-		_ = a.opts.Creds.Forget(server)
+		// The sign-in screen says so: the device still holds a sign-in
+		// that works (#135).
+		if err := a.opts.Creds.Forget(server); err != nil {
+			a.console.Add(levelWarn, "link", "Signing out: "+err.Error())
+			why = strings.TrimSpace(why + " Pocket could not remove the sign-in from this device: " + err.Error() +
+				". Remove it from the keyring, or revoke this device on the server.")
+		}
 	}
 	a.signIn.err = why
 	a.reset()

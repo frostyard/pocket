@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1059,5 +1060,96 @@ func TestAnOldCheckKeepsTheInstallationsBusy(t *testing.T) {
 	loop.RunUntil(t, func() bool { return !a.checkingOwners() })
 	if got := a.ghBlocked(r); got != "" {
 		t.Errorf("after the preflight: %q", got)
+	}
+}
+
+// TestPreview401EndsTheDialogRead: a 401 on the dialog's read drops every
+// preview, but the dialog's row stops waiting, shows the error, and keeps
+// the confirmation off (#132).
+func TestPreview401EndsTheDialogRead(t *testing.T) {
+	a, loop, gh, _ := signedInApp(t, "frostyard/core#1")
+	gh.mu.Lock()
+	gh.errs["frostyard/core#1"] = &github.APIError{Status: http.StatusUnauthorized, Message: "Bad credentials"}
+	gh.mu.Unlock()
+	a.openMergeDialog(a.desk.view.Ready, false)
+	loop.RunUntil(t, func() bool { return a.gh.inflight == 0 && len(a.gh.queue) == 0 })
+	item := a.gh.dialog.items[0]
+	if item.reading || !strings.Contains(item.readErr, "Bad credentials") || item.prev != nil {
+		t.Fatalf("all reads ended, but the row has reading=%t, error=%q, preview=%v", item.reading, item.readErr, item.prev)
+	}
+	if label, on := a.confirmLabel(a.gh.dialog); on {
+		t.Errorf("the confirmation %q is on after a refused read", label)
+	}
+}
+
+// TestStaleDialogReadGivesNoPreview: a read that succeeds after a Sign out
+// ends the row's wait with an error, never with the old preview (#132).
+func TestStaleDialogReadGivesNoPreview(t *testing.T) {
+	a, loop, _, _ := signedInApp(t, "frostyard/core#1")
+	entered, answer := make(chan struct{}), make(chan struct{})
+	fake := a.gh.api
+	a.gh.api = func(ctx context.Context, owner string) (ghAPI, int, func(), error) {
+		close(entered)
+		<-answer
+		return fake(ctx, owner)
+	}
+	a.openMergeDialog(a.desk.view.Ready, false)
+	<-entered
+	a.githubSignOut()
+	close(answer)
+	loop.RunUntil(t, func() bool { return a.gh.inflight == 0 })
+	item := a.gh.dialog.items[0]
+	if item.reading || item.readErr == "" || item.prev != nil {
+		t.Fatalf("an old read gave the row reading=%t, error=%q, preview=%v", item.reading, item.readErr, item.prev)
+	}
+	if label, on := a.confirmLabel(a.gh.dialog); on {
+		t.Errorf("the confirmation %q is on after an old read", label)
+	}
+}
+
+// TestOldJobKeepsTheNewDevicePoll: a read that started before Sign out ends
+// with ErrNotSignedIn during the next sign-in's code, and the code and its
+// poll stay (#134).
+func TestOldJobKeepsTheNewDevicePoll(t *testing.T) {
+	a, loop, _, auth := signedInApp(t, "frostyard/core#1")
+	apiEntered, oldAnswer := make(chan struct{}), make(chan struct{})
+	a.gh.api = func(ctx context.Context, _ string) (ghAPI, int, func(), error) {
+		close(apiEntered)
+		select {
+		case <-oldAnswer:
+			return nil, 0, nil, github.ErrNotSignedIn
+		case <-ctx.Done():
+			return nil, 0, nil, ctx.Err()
+		}
+	}
+	p := a.desk.view.Ready[0]
+	ref, _ := ghRef(p.Ref)
+	a.ghQueuePreview(p.Ref, ref, nil)
+	a.ghPump()
+	<-apiEntered
+	a.githubSignOut()
+	loop.RunUntil(t, func() bool { return !a.gh.status.SignedIn })
+	auth.holdPoll(t)
+	a.githubSignIn()
+	loop.RunUntil(t, func() bool { return a.gh.phase == signInCode })
+	gen := a.gh.signInGen
+	oldAnswer <- struct{}{}
+	loop.RunUntil(t, func() bool { return a.gh.inflight == 0 })
+	if a.gh.phase != signInCode || a.gh.cancelPoll == nil || a.gh.signInGen != gen {
+		t.Fatalf("the old job ended the new device poll: phase=%d (code=%d), generation=%d (want %d), poll active=%t",
+			a.gh.phase, signInCode, a.gh.signInGen, gen, a.gh.cancelPoll != nil)
+	}
+}
+
+// TestCurrentJobStillEndsTheSignIn: a job of the sign-in now that finds it
+// ended still stops the feature.
+func TestCurrentJobStillEndsTheSignIn(t *testing.T) {
+	a, loop, _, auth := signedInApp(t, "frostyard/core#1")
+	auth.set(github.AppToken{}, false)
+	gen := a.gh.signInGen
+	a.jobErr(github.ErrSignIn, 0, a.gh.signInEra)
+	loop.Flush()
+	if a.gh.phase != signInNone || a.gh.signInGen != gen+1 {
+		t.Fatalf("a current job's ended sign-in: phase=%d, generation=%d (want %d)", a.gh.phase, a.gh.signInGen, gen+1)
 	}
 }

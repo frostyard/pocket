@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,14 +66,19 @@ func (c Credentials) SetToken(server, token string) error {
 	return os.WriteFile(c.file(server), []byte(token), 0o600)
 }
 
-// Forget removes the token of server.
+// Forget removes the token of server. A keyring that does not delete it
+// fails Forget, after the file is removed: the token stays usable there.
 func (c Credentials) Forget(server string) error {
+	var ringErr error
 	if c.Ring != nil {
-		_ = c.Ring.Delete(credKey(server))
+		err := c.Ring.Delete(credKey(server))
+		if err != nil && !errors.Is(err, errors.ErrUnsupported) && (c.NotFound == nil || !errors.Is(err, c.NotFound)) {
+			ringErr = fmt.Errorf("the keyring did not delete the sign-in: %w", err)
+		}
 	}
 	err := os.Remove(c.file(server))
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		err = nil
 	}
-	return err
+	return errors.Join(ringErr, err)
 }
