@@ -143,8 +143,9 @@ func runningBoard(t *testing.T) *pocket.RunningBoard {
 }
 
 // TestRunningNowShowsTasksAndSchedules draws Running now with a board:
-// the tasks but the schedule's own, Stop for an owner only, and the
-// scheduled message.
+// one card, the session's tasks under its head, which opens it, but the
+// schedule's own task; Stop for an owner only; and the scheduled
+// message under its own head.
 func TestRunningNowShowsTasksAndSchedules(t *testing.T) {
 	stopped := make(chan string, 1)
 	app, a := startPart(t, func(a *App) {
@@ -162,8 +163,13 @@ func TestRunningNowShowsTasksAndSchedules(t *testing.T) {
 	if app.Exists(`text:"hidden"`) {
 		t.Error("a schedule's own task shows as running work")
 	}
+	app.Find("id:running-cards >> id:running-head-7")
+	app.Find("id:running-group-7 >> id:running-7:42")
+	app.Find("id:running-group-7 >> id:running-9:43")
+	inspectorHas(t, app, "id:running-group-7", "stalled since")
+	app.Find("id:running-cards >> id:running-head-schedules")
 	app.Find("role:button Open running session 7")
-	app.Find("role:button Open schedule")
+	app.Find("role:button Open the schedule: Check the nightly build")
 	app.Press("role:button Stop task 42 in session 7")
 	inspectorWait(t, app, func() bool { return len(stopped) == 1 && !a.running.busy })
 	if got := <-stopped; got != "/api/c/7/background/42/stop" {

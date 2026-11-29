@@ -1,0 +1,7 @@
+{
+  "date": "2026-11-28",
+  "scope": "nsgo",
+  "correction": "NSGo's Sidebar builds every row of a section again when its sections value changes, and a row built again drops its open context menu. The navigation's sections must change only when rows come, go or fold (a memo over a key of ids, texts and folds); a row's state and counts follow the App inside the row's content, never in the SidebarItem, or each server event closes the menu.",
+  "evidence": "Owner report after PR frostyard/pocket#124 merged, 2026-11-28: right-clicking a navigation row flashed its menu, which then disappeared",
+  "promoted_to": "cmd/pocket-nsgo/shell_test.go TestRailMenuStaysOpenWhileTheServerTalks"
+}
