@@ -418,6 +418,48 @@ func TestThreadContextShowsReportsAndFiles(t *testing.T) {
 	}
 }
 
+// Two numbers pressed before the first answer returns answer the ask once,
+// and the ask stays busy until that answer returns (#147).
+func TestInboxNumberAnswersAnAskOnce(t *testing.T) {
+	app, a := startTeam(t)
+	release := make(chan struct{})
+	var mu sync.Mutex
+	answers := 0
+	rt := &inboxRoutes{answer: func(r *http.Request) (string, bool) {
+		if !strings.HasSuffix(r.URL.Path, "/answer") {
+			return "", false
+		}
+		mu.Lock()
+		answers++
+		mu.Unlock()
+		<-release
+		return `{}`, true
+	}}
+	routed(a, rt)
+	a.inboxSel = "a:T1461a"
+	a.changed()
+	app.Settle()
+	key := askKey(&pocket.DeskAsk{ID: "T1461a"})
+	app.Key("1")
+	app.WaitUntil(wait, func() bool { mu.Lock(); defer mu.Unlock(); return answers == 1 })
+	app.Key("2")
+	app.Settle()
+	if !a.desk.busy[key] {
+		t.Fatal("the ask is not busy while its answer is out")
+	}
+	close(release)
+	app.WaitUntil(wait, func() bool { return !a.desk.busy[key] })
+	app.Settle()
+	mu.Lock()
+	defer mu.Unlock()
+	if answers != 1 {
+		t.Fatalf("the ask was answered %d times", answers)
+	}
+	if body, _ := rt.posted("/api/x/desk/asks/T1461a/answer"); body["words"] != "Tag it" {
+		t.Fatalf("answered %v", body)
+	}
+}
+
 // The right panel's heading stays inside it beside the Inbox.
 func TestInspectorShowsTheChosenAsksThread(t *testing.T) {
 	app, a := startTeam(t)

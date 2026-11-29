@@ -1,0 +1,7 @@
+{
+  "date": "2026-11-29",
+  "scope": "pocket",
+  "correction": "Guard numbered keyboard answers and button submissions with the same per-ask busy check.",
+  "evidence": "frostyard/pocket#153, application correctness review in frostyard/pocket#147",
+  "promoted_to": "cmd/pocket-nsgo/inbox_test.go"
+}
