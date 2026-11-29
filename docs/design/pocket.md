@@ -70,7 +70,13 @@ goroutine through `a.request`, which hands its result back with `a.post`.
 The window is the kit's `Shell` in the Frostyard themes: the navigation
 (places, team, pinned and recent sessions, a field that finds sessions, and at
 its foot the server, the link's state and Settings), the content under its bar,
-the right panel (Details) and a second panel (Activity). The panes' widths and
+the right panel (Details) and a second panel (Activity). In the navigation,
+each agent's row, and each session's that started others, leads with an arrow
+that shows or hides the sessions under it without leaving the place shown; a
+press on the row itself goes to the agent or the session. The navigation
+builds its rows again only when rows come, go or fold: a row's state and
+counts follow the App inside the row, so a row's menu stays open while the
+server's events arrive (`cmd/pocket-nsgo/shell.go`). The panes' widths and
 whether Details is open are kept in the settings. The command palette (⌘K or
 ⌘⇧P) lists every command with its key. The window opens at 1360×860 and is at
 least 760×480; on Linux and Windows a second launch hands over to the Pocket
@@ -145,9 +151,12 @@ starts the app with NSGo's dev tool, and `make app` packages it.
   thread that cannot be resolved costs one request, not a loop. The Desk is
   read again when one resolved.
   Running now reads the server task board every five seconds while this place is
-  open. It shows task labels, subagent names, start times and server-reported
-  stalls, with Stop for supported task kinds; scheduled messages link to their
-  session. A hidden place stops polling; stale reads cannot cross sign-ins.
+  open. It is one card in the list's look: under each session's head (its
+  agent and title, which open it), its tasks in columns: a spinner while one
+  runs, else a dot (a warning's while it waits or has stalled), its label
+  (a subagent's name first) over its status and any stall, since when, and
+  Stop for supported task kinds; then the scheduled messages under their own
+  head, each opening its session (`cmd/pocket-nsgo/running.go`). A hidden place stops polling; stale reads cannot cross sign-ins.
 - **Team** (⌘3) — the lessons agents want to keep, to approve, edit or
   discard (a change to an approved one shows old and new), and the roster.
   Each agent's page has a task card, its sessions, its lessons (forget,

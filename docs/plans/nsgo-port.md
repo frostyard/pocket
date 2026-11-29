@@ -172,6 +172,11 @@ in the right panel's width.
   in the browser again (NSGo held the link to the web view's Access), and In
   motion is one list in lanes with a filter and keys, in place of a card for
   each group ([design](../design/pocket.md#places)).
+- From the owner's use on Linux and macOS (2026-11-28): an agent's sessions,
+  and the sessions a session started, fold under an arrow in the navigation
+  in place of a menu; a row's menu stays open while the server talks; and
+  Running now is one card of each session's tasks
+  ([design](../design/pocket.md#places)).
 - **Done when:** the owner uses the NSGo client for a full working day.
 
 ## Phase 5 — MyGo is removed (done)

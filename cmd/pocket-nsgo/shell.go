@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/frostyard/frostui/workspaceui"
+	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
@@ -29,12 +30,20 @@ func (a *App) shellView(cx *core.Scope) core.Node {
 	}
 	inspectorOpen := a.settings.Collapsed == nil || !a.settings.Collapsed["inspector"]
 	a.bindShellKeys(cx)
+	// The navigation builds its rows again only when rows come, go or
+	// fold: a row's counts and state follow the App inside the row, so an
+	// event from the server leaves the rows, and a row's open menu, be.
+	nav := core.NewMemoFunc(cx, func() sidebarBuild {
+		a.revision()
+		s := a.sidebarSections()
+		return sidebarBuild{key: sidebarKey(s), sections: s}
+	}, func(x, y sidebarBuild) bool { return x.key == y.key })
 	return workspaceui.Shell{
 		Brand:         "Pocket",
 		Actions:       []core.Node{a.toolbar(cx)},
 		SidebarHeader: []core.Node{a.sidebarHeader(cx)},
 		SidebarFooter: []core.Node{a.sidebarFoot(cx)},
-		Sections:      follow(a, a.sidebarSections),
+		Sections:      func() []ui.SidebarSection { return nav.Get().sections },
 		Selected:      follow(a, a.sidebarSelected),
 		Navigate:      func(id string) { a.navigate(id); a.changed() },
 		Disclose:      a.disclose,
@@ -333,47 +342,76 @@ var placeNames = map[string]string{
 
 // placeItem is one of the window's places, with its count.
 func (a *App) placeItem(key string) ui.SidebarItem {
-	label := workspaceui.NavLabel{Icon: placeIcons[key], Text: placeNames[key]}
+	label := live(func(cx *core.Scope) core.Node {
+		return derive(a, cx, func() navCount { return a.placeCount(key) }, func(_ *core.Scope, n navCount) core.Node {
+			return workspaceui.NavLabel{Icon: placeIcons[key], Text: placeNames[key], Count: n.Count, Unread: n.Unread}
+		})
+	})
+	return ui.SidebarItem{ID: key, Text: placeNames[key], Content: label, TestID: "place-" + strings.TrimPrefix(key, "x:")}
+}
+
+// navCount is a row's count, and whether it counts what waits unread.
+type navCount struct {
+	Count  int
+	Unread bool
+}
+
+// placeCount is the count the place key shows in the navigation.
+func (a *App) placeCount(key string) navCount {
+	var n navCount
 	switch key {
 	case "x:inbox":
-		label.Count, label.Unread = a.inboxCount(), true
+		n.Count, n.Unread = a.inboxCount(), true
 	case "x:motion":
 		for i := range a.sessions {
 			if a.stateOf(&a.sessions[i]) == stateWorking {
-				label.Count++
+				n.Count++
 			}
 		}
 	case "x:board":
 		if b := a.desk.board; b != nil {
 			for _, r := range b.Rows {
 				if r.State == "picked" {
-					label.Count++
+					n.Count++
 				}
 			}
 		}
 	case "x:team":
-		label.Count, label.Unread = len(a.waitingLessons()), true
+		n.Count, n.Unread = len(a.waitingLessons()), true
 	case "x:terminal":
-		label.Count = a.liveTerminals()
+		n.Count = a.liveTerminals()
 	}
-	return ui.SidebarItem{ID: key, Text: placeNames[key], Content: label, TestID: "place-" + strings.TrimPrefix(key, "x:")}
+	return n
 }
 
 // agentItem is a named agent, and under it, while unfolded, its sessions.
+// Its arrow folds and unfolds them; the row itself goes to its page.
 func (a *App) agentItem(p pocket.Persona) []ui.SidebarItem {
 	key := agentKey(p.ID)
+	id, name := p.ID, p.Name
 	sessions := a.sessionsOf(p.ID)
-	working := 0
-	for _, s := range sessions {
-		if a.stateOf(s) == stateWorking {
-			working++
-		}
-	}
-	item := ui.SidebarItem{ID: key, Text: p.Name, Content: workspaceui.NavLabel{Icon: lucide.Bot, Text: p.Name, Count: working}, TestID: "agent-" + p.ID}
 	open := a.ui.expanded[key]
-	if len(sessions) > 0 {
+	branch := len(sessions) > 0
+	label := live(func(cx *core.Scope) core.Node {
+		working := derive(a, cx, func() int {
+			n := 0
+			for _, s := range a.sessionsOf(id) {
+				if a.stateOf(s) == stateWorking {
+					n++
+				}
+			}
+			return n
+		}, func(_ *core.Scope, n int) core.Node {
+			return workspaceui.NavLabel{Icon: lucide.Bot, Text: name, Count: n}
+		})
+		fold := a.disclosure(cx, key, "agent-"+id, name+"’s sessions", branch, open)
+		return core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceXS, FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)},
+			Children: []core.Node{fold, core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)}, Children: []core.Node{working}}}}
+	})
+	item := ui.SidebarItem{ID: key, Text: name, Content: label, TestID: "agent-" + id}
+	if branch {
 		item.Expanded = func() bool { return open }
-		item.Menu = []core.Node{ui.MenuItem{Text: map[bool]string{true: "Fold", false: "Show its sessions"}[open], OnSelect: func() { a.disclose("fold:" + key) }}}
+		item.Menu = []core.Node{ui.MenuItem{Text: map[bool]string{true: "Fold its sessions", false: "Show its sessions"}[open], OnSelect: func() { a.disclose("fold:" + key) }}}
 	}
 	out := []ui.SidebarItem{item}
 	if open {
@@ -388,15 +426,26 @@ func (a *App) agentItem(p pocket.Persona) []ui.SidebarItem {
 }
 
 // sessionItem is a session's row, and under it, while unfolded, the
-// sessions it started.
+// sessions it started. Its arrow folds and unfolds them.
 func (a *App) sessionItem(s *pocket.Session, depth int) []ui.SidebarItem {
 	key := sessionKey(s.ID)
-	row := a.sessionRowOf(s)
+	id := s.ID
 	kids := a.children(s.ID)
 	open := a.ui.expanded[key]
-	item := ui.SidebarItem{ID: key, Text: row.title, TestID: "session-" + strconv.Itoa(s.ID),
-		Content: sessionLabel{row: row, depth: depth}, Menu: a.sessionMenu(s)}
-	if len(kids) > 0 {
+	branch := len(kids) > 0
+	label := live(func(cx *core.Scope) core.Node {
+		return derive(a, cx, func() sessionRow {
+			if s := a.byID[id]; s != nil {
+				return a.sessionRowOf(s)
+			}
+			return sessionRow{}
+		}, func(cx *core.Scope, row sessionRow) core.Node {
+			fold := a.disclosure(cx, key, "session-"+strconv.Itoa(id), "the sessions it started", branch, open)
+			return sessionLabel{row: row, depth: depth, fold: fold}
+		})
+	})
+	item := ui.SidebarItem{ID: key, Text: s.DisplayTitle(), TestID: "session-" + strconv.Itoa(id), Content: label, Menu: a.sessionMenu(s)}
+	if branch {
 		item.Expanded = func() bool { return open }
 	}
 	out := []ui.SidebarItem{item}
@@ -409,6 +458,63 @@ func (a *App) sessionItem(s *pocket.Session, depth int) []ui.SidebarItem {
 		}
 	}
 	return out
+}
+
+// The geometry of a row's arrow.
+const (
+	disclosureSlot core.Points = 16
+	disclosureIcon core.Points = 14
+)
+
+// disclosure is a row's arrow: a press shows or hides the rows under it,
+// what, without going to the row. A row with nothing under it keeps the
+// arrow's room, so the icons of a list line up.
+func (a *App) disclosure(cx *core.Scope, key, testID, what string, branch, open bool) core.Node {
+	slot := core.Style{Width: core.Pt(disclosureSlot), FlexShrink: 0, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}
+	if !branch {
+		return core.View{Style: slot}
+	}
+	icon, label := lucide.ChevronRight, "Show "+what
+	switch {
+	case open:
+		icon, label = lucide.ChevronDown, "Hide "+what
+	case cx.Env().RTL():
+		icon = lucide.ChevronLeft
+	}
+	slop := core.Edges{Top: workspaceui.SpaceXS, Right: workspaceui.SpaceXS, Bottom: workspaceui.SpaceXS, Left: workspaceui.SpaceXS}
+	return base.Button{Label: label, TestID: "fold-" + testID, Expanded: func() bool { return open }, NoFocus: true, HitSlop: slop,
+		OnPress: func(core.PressEvent) { a.disclose("fold:" + key) },
+		Style:   slot, Children: []core.Node{ui.Icon(icon, disclosureIcon, ui.ColorsOf(cx).Muted)}}
+}
+
+// live is a node drawn by a function, which follows what it reads: a
+// navigation row's content, kept while the rows stay.
+type live func(cx *core.Scope) core.Node
+
+func (l live) Render(cx *core.Scope) core.Node { return l(cx) }
+
+// sidebarBuild is the navigation's sections and what keeps them: rows
+// built again only when key changes.
+type sidebarBuild struct {
+	key      string
+	sections []ui.SidebarSection
+}
+
+// sidebarKey says which rows the sections hold: their sections, ids,
+// texts and folds, and nothing a row follows by itself.
+func sidebarKey(sections []ui.SidebarSection) string {
+	var b strings.Builder
+	for _, sec := range sections {
+		fmt.Fprintf(&b, "§%s|%s|%t|%t\n", sec.Title, sec.TestID, sec.Collapsible, sec.Note != nil)
+		for _, it := range sec.Items {
+			fold := "-"
+			if it.Expanded != nil {
+				fold = strconv.FormatBool(it.Expanded())
+			}
+			fmt.Fprintf(&b, "%s|%s|%s|%d\n", it.ID, it.Text, fold, len(it.Menu))
+		}
+	}
+	return b.String()
 }
 
 // sessionMenu is a session row's context menu.
@@ -481,6 +587,8 @@ func (a *App) sessionRowOf(s *pocket.Session) sessionRow {
 type sessionLabel struct {
 	row   sessionRow
 	depth int
+	// fold is the row's arrow, or its room.
+	fold core.Node
 }
 
 func (l sessionLabel) Render(cx *core.Scope) core.Node {
@@ -503,6 +611,9 @@ func (l sessionLabel) Render(cx *core.Scope) core.Node {
 	children := []core.Node{
 		core.Icon{SVG: icon(), Style: core.Style{Width: core.Pt(16), Height: core.Pt(16), FlexShrink: 0}, StyleFunc: func() core.Style { return core.Style{Color: tint()} }},
 		title,
+	}
+	if l.fold != nil {
+		children = append([]core.Node{l.fold}, children...)
 	}
 	if r.tag != "" {
 		children = append(children, core.Text{Content: r.tag, MaxLines: 1, Style: ui.TypeCaption.Merge(core.Style{FlexShrink: 2, MinWidth: core.Pt(0), MaxWidth: core.Pct(40)}), StyleFunc: ui.Colored(colors.Muted)})
