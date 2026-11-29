@@ -338,6 +338,28 @@ func TestSettingsSearchSurvivesHello(t *testing.T) {
 	}
 }
 
+// TestSettingsOpenWithoutLastSearch checks that reopening Settings clears the search and shows the requested page.
+func TestSettingsOpenWithoutLastSearch(t *testing.T) {
+	app, a := startWindow(t, testOptions(t), teamFixture)
+	remember(t, app, a)
+	settingsAt(t, a, "server")
+	const search = "label:Search settings"
+	const query = "Sign out"
+	app.Type(search, query)
+	if got := app.Find(search).Text; got != query {
+		t.Fatalf("Settings query = %q, want %q", got, query)
+	}
+	inspectorDo(app, a, a.closeSettings)
+
+	w := settingsAt(t, a, "github")
+	if got := app.Find(search).Text; got != "" {
+		t.Errorf("reopened Settings kept search %q, want empty", got)
+	}
+	if !app.Exists("id:settings-github-keyring") || w.HasText("Results") {
+		t.Errorf("reopened Settings did not show the GitHub page; got %q", w.Texts())
+	}
+}
+
 // TestSettingsKeepWithoutShapeChange checks that an unrelated update keeps the search field.
 func TestSettingsKeepWithoutShapeChange(t *testing.T) {
 	a, w := startServerSettings(t, "owner", &serverSettingsFake{})

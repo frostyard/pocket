@@ -50,6 +50,8 @@ const (
 func (a *App) openSettings(page string) {
 	a.ui.settingsPage = page
 	a.syncPrefs()
+	// Each opening starts without a search, as when the dialog owned its query.
+	a.prefs.query.Set("")
 	// Spend is read again each time Settings opens.
 	a.prefs.spend.stale = true
 	a.ui.settingsOpen.Set(true)
