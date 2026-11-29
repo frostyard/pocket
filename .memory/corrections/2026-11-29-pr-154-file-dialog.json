@@ -1,0 +1,7 @@
+{
+  "date": "2026-11-29",
+  "scope": "pocket",
+  "correction": "Keep network transfer deadlines separate from the time spent choosing a file. Account cancellation discards queued native dialogs, and an already-open save retains its source until the callback returns.",
+  "evidence": "frostyard/pocket#154, application correctness review in frostyard/pocket#148",
+  "promoted_to": "cmd/pocket-nsgo/file_dialogs_test.go"
+}
