@@ -584,15 +584,18 @@ func (t *TokenSource) Forget() error {
 
 // Invalidate marks the pair of tokenGen spent, after a 401: an older
 // generation changes nothing, and the current one refreshes at the next
-// lease.
-func (t *TokenSource) Invalidate(tokenGen int) {
+// lease. It says whether tokenGen is the pair in memory, spent now or
+// before: a 401 of an older pair says nothing of this one.
+func (t *TokenSource) Invalidate(tokenGen int) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if !t.have || tokenGen != t.gen || t.spent {
-		return
+	current := t.have && tokenGen == t.gen
+	if !current || t.spent {
+		return current
 	}
 	t.spent = true
 	t.changeLocked()
+	return true
 }
 
 // Status copies the state: it never waits, not on a refresh and not on a

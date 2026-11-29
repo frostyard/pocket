@@ -1,0 +1,7 @@
+{
+  "date": "2026-11-29",
+  "scope": "nsgo",
+  "correction": "A preview read that GitHub answered 401 never writes the shared preview cache: an automatic refresh does not change the epoch, so a read of the pair now can have written a newer preview before the replaced pair's 401 arrives. Its error goes only to its own dialog row.",
+  "evidence": "frostyard/pocket#141 re-review 2 by openai/gpt-6.2-sol at 09e07cd: a replaced pair's late 401 replaced a newer preview of the same PR with an error",
+  "promoted_to": "cmd/pocket-nsgo/merge_signin_test.go TestOld401KeepsANewerPreview"
+}

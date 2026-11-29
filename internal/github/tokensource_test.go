@@ -664,14 +664,18 @@ func TestInvalidate(t *testing.T) {
 	s.load(s.pair(oldAccess, 8*time.Hour))
 	_, gen, release := s.lease(context.Background())
 	release()
-	s.ts.Invalidate(gen - 1)
+	if s.ts.Invalidate(gen - 1) {
+		t.Error("an old generation is the pair in memory")
+	}
 	if tok, _, release := s.lease(context.Background()); tok != oldAccess {
 		t.Errorf("an old generation changed the token: %q", tok)
 		release()
 	} else {
 		release()
 	}
-	s.ts.Invalidate(gen)
+	if !s.ts.Invalidate(gen) {
+		t.Error("the current generation is not the pair in memory")
+	}
 	if tok, _, release := s.lease(context.Background()); tok != newAccess {
 		t.Errorf("the token after the 401 is %q", tok)
 		release()

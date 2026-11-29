@@ -6,13 +6,16 @@ package pocket
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -84,7 +87,8 @@ func SignIn(ctx context.Context, link, name string) (server string, token string
 	case u.Query().Get("token") != "":
 		token = u.Query().Get("token")
 	case strings.HasPrefix(u.Path, "/join/"):
-		token, err = redeemInvite(ctx, server+u.Path, name)
+		// The escaped path: the decoded one need not parse again.
+		token, err = redeemInvite(ctx, server+u.EscapedPath(), name)
 		if err != nil {
 			return "", "", err
 		}
@@ -96,7 +100,9 @@ func SignIn(ctx context.Context, link, name string) (server string, token string
 		if errors.Is(err, ErrSignedOut) {
 			return "", "", errors.New("the server did not accept this link: it may have been rotated")
 		}
-		return "", "", fmt.Errorf("reaching %s: %w", u.Host, err)
+		// The words of transportFailure only: the error's text can quote
+		// a Location header, and the server's message can quote the token.
+		return "", "", fmt.Errorf("reaching %s: %s", u.Host, transportFailure(err))
 	}
 	return server, token, nil
 }
@@ -116,12 +122,15 @@ func redeemInvite(ctx context.Context, joinURL, name string) (string, error) {
 	form := url.Values{"name": {name}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, joinURL, strings.NewReader(form.Encode()))
 	if err != nil {
-		return "", err
+		// Its text quotes the link, and the link holds the code.
+		return "", errors.New("the invite link is not valid")
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := hc.Do(req)
 	if err != nil {
-		return "", err
+		// The URL holds the invite's code, still valid: the error names
+		// the host and the kind of failure only (#138).
+		return "", fmt.Errorf("reaching %s: %s", req.URL.Host, transportFailure(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
@@ -137,7 +146,46 @@ func redeemInvite(ctx context.Context, joinURL, name string) (string, error) {
 	if resp.StatusCode == http.StatusGone || resp.StatusCode == http.StatusNotFound {
 		return "", errors.New("this invite has expired or was already used")
 	}
-	return "", fmt.Errorf("the server answered %s to the invite", resp.Status)
+	// The number only: the reason phrase is the server's text.
+	return "", fmt.Errorf("the server answered %d to the invite", resp.StatusCode)
+}
+
+// transportFailure says what kind of failure err of a sign-in request is,
+// in words that never copy the request's URL or a text the server sent (a
+// Location header that does not parse is quoted in its error, an
+// APIError carries the server's message).
+func transportFailure(err error) string {
+	var api *APIError
+	var dns *net.DNSError
+	var op *net.OpError
+	var cert *tls.CertificateVerificationError
+	var ue *url.Error
+	switch {
+	case errors.As(err, &api):
+		return fmt.Sprintf("the server answered %d", api.Status)
+	case errors.Is(err, context.Canceled):
+		return "the sign-in was cancelled"
+	case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ue) && ue.Timeout()):
+		return "no answer in time"
+	case errors.As(err, &dns):
+		return "the host name does not resolve"
+	case errors.As(err, &cert):
+		return "the server's certificate is not trusted"
+	case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF):
+		return "the server closed the connection (EOF)"
+	case errors.As(err, &op):
+		why := "the connection failed"
+		if op.Op == "dial" || op.Op == "read" || op.Op == "write" {
+			why += " (" + op.Op
+			var errno syscall.Errno
+			if errors.As(op.Err, &errno) {
+				why += ": " + errno.Error()
+			}
+			why += ")"
+		}
+		return why
+	}
+	return "the request failed"
 }
 
 // APIError is a non-2xx answer from the API.

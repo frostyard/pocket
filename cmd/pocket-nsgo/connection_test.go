@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -224,3 +226,61 @@ func TestRetryInitialConnectionRestoresLastSession(t *testing.T) {
 	a.disconnect()
 	<-ended
 }
+
+// signOutLockedRing is a keyring whose Delete fails, as a locked one does.
+type signOutLockedRing struct{ token []byte }
+
+func (r *signOutLockedRing) Set(_ string, b []byte) error { r.token = b; return nil }
+func (r *signOutLockedRing) Get(string) ([]byte, error)   { return r.token, nil }
+func (*signOutLockedRing) Delete(string) error            { return errors.New("keyring is locked") }
+
+// TestSignOutReportsAKeyringDeleteFailure: Sign Out with a keyring that keeps
+// the token says so on the sign-in screen (#135).
+func TestSignOutReportsAKeyringDeleteFailure(t *testing.T) {
+	a, _ := requestApp(t, nil)
+	a.settings.Server = a.link.client.Base.String()
+	a.opts.Creds = config.Credentials{Ring: &signOutLockedRing{}, Dir: a.opts.Store.Dir()}
+	if err := a.opts.Creds.SetToken(a.settings.Server, "fake-local-token"); err != nil {
+		t.Fatal(err)
+	}
+	a.signedOut("") // explicit Sign Out
+	token, _ := a.opts.Creds.Token(a.settings.Server)
+	if token == "" {
+		t.Fatal("the locked keyring lost the token: the test proves nothing")
+	}
+	if !strings.Contains(a.signIn.err, "could not remove the sign-in") || !strings.Contains(a.signIn.err, "keyring is locked") {
+		t.Fatalf("the sign-in screen says %q, but startup can still read the saved credential", a.signIn.err)
+	}
+	if strings.Contains(a.signIn.err, "fake-local-token") {
+		t.Fatalf("the sign-in screen shows the token: %q", a.signIn.err)
+	}
+}
+
+// TestSignOutWithAWorkingKeyringSaysNothing: a delete that works leaves the
+// sign-in screen without an error.
+func TestSignOutWithAWorkingKeyringSaysNothing(t *testing.T) {
+	a, _ := requestApp(t, nil)
+	a.settings.Server = a.link.client.Base.String()
+	a.opts.Creds = config.Credentials{Ring: &signOutMapRing{m: map[string][]byte{}}, NotFound: errSignOutMissing, Dir: a.opts.Store.Dir()}
+	if err := a.opts.Creds.SetToken(a.settings.Server, "fake-local-token"); err != nil {
+		t.Fatal(err)
+	}
+	a.signedOut("")
+	if token, _ := a.opts.Creds.Token(a.settings.Server); token != "" || a.signIn.err != "" {
+		t.Fatalf("after Sign Out: token kept %t, screen %q", token != "", a.signIn.err)
+	}
+}
+
+var errSignOutMissing = errors.New("missing")
+
+// signOutMapRing is a keyring that works.
+type signOutMapRing struct{ m map[string][]byte }
+
+func (r *signOutMapRing) Set(k string, b []byte) error { r.m[k] = b; return nil }
+func (r *signOutMapRing) Get(k string) ([]byte, error) {
+	if b, ok := r.m[k]; ok {
+		return b, nil
+	}
+	return nil, errSignOutMissing
+}
+func (r *signOutMapRing) Delete(k string) error { delete(r.m, k); return nil }

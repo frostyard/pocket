@@ -1,0 +1,7 @@
+{
+  "date": "2026-11-29",
+  "scope": "nsgo",
+  "correction": "When dropPreviews forgets an owner's previews (a 401, a Sign out, a new sign-in), the open Approve + merge dialog's rows of that owner that a read already ended lose their preview too: a confirmation must never rest on a preview of a dropped token.",
+  "evidence": "frostyard/pocket#141 cross-review by openai/gpt-6.2-sol at acc033d: in a batch, a row read before another row's 401 kept its preview and turned the confirmation on",
+  "promoted_to": "cmd/pocket-nsgo/merge_signin_test.go TestBatch401DropsTheReadRows"
+}

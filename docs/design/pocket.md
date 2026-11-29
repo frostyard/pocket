@@ -687,6 +687,10 @@ leave the shell less than 720 points of width.
   with `X-Pocket: 1`. The sign-in field masks the link. Public HTTP links
   require a clear-text credential warning and confirmation before any
   request; localhost and literal private or loopback addresses are exempt.
+  A sign-in that fails (the invite or the check of its token) names the
+  host and the kind of failure (from typed checks, never the error's text) or the status number,
+  never the link's code. Sign out deletes the token; a keyring that keeps it
+  says so on the sign-in screen.
 - **Events:** one SSE connection per window
   (`/api/events?p=5&embedder=notify`); the session shown changes in place
   with `/api/switch`; until its `switched` event, that connection's session
@@ -814,7 +818,13 @@ leave the shell less than 720 points of width.
     sign-in: a second Pocket loads no sign-in and reads nothing on GitHub
     ("another Pocket holds the GitHub sign-in"). It goes with the process,
     and no button releases it. At exit Pocket waits at most 35 seconds for
-    a refresh or a keyring write.
+    a refresh or a keyring write. A job keeps the sign-in era it started
+    in (Sign in, Cancel, Sign out and an ended sign-in each start a new
+    one): an ended sign-in that a job of an earlier era found changes
+    nothing of the sign-in now, so a new code and its poll stay. Every job, of any era, hands a 401 to
+    `TokenSource.Invalidate` by its own lease's generation, and only a 401
+    of the pair in memory drops the previews; a read answered 401 never
+    writes a preview.
   - **Cards** (`cmd/pocket-nsgo/merge.go`): each ready card whose `ref` parses
     and whose owner (`bketelsen`, `frostyard`) is ready (the App installed
     there, not suspended, with its permissions) gets a
@@ -830,7 +840,9 @@ leave the shell less than 720 points of width.
     GitHub** opens `https://github.com/<owner>/<name>/pull/<n>`, built from
     the ref (any owner), and a ref that does not parse gets no button.
   - **Dialog:** the confirm dialog reads each PR again and lists its ref,
-    title, head and method; its 1 button (**Approve + merge as bketelsen**,
+    title, head and method; a read that a 401 or a Sign out made old ends
+    its row's wait with an error, never with a preview, and the rows that
+    a read already ended lose their preview when the previews drop. Its 1 button (**Approve + merge as bketelsen**,
     **Approve + merge N as bketelsen**, or **I read the diff at abc1234:
     approve + merge**) is the only path that starts a mutation. The dialog
     keeps the server and user the window showed when it opened (and each

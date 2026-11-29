@@ -63,8 +63,9 @@ func (g *githubAuth) SaveAgain() error { return g.src.SaveAgain() }
 // DeleteAgain deletes the entry a Sign out could not delete.
 func (g *githubAuth) DeleteAgain() error { return g.src.DeleteAgain() }
 
-// Invalidate marks the pair of tokenGen spent, after a 401.
-func (g *githubAuth) Invalidate(tokenGen int) { g.src.Invalidate(tokenGen) }
+// Invalidate marks the pair of tokenGen spent, after a 401, and says
+// whether it is the pair in memory.
+func (g *githubAuth) Invalidate(tokenGen int) bool { return g.src.Invalidate(tokenGen) }
 
 // Forget is Sign out.
 func (g *githubAuth) Forget() error { return g.src.Forget() }

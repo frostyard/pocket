@@ -1,0 +1,7 @@
+{
+  "date": "2026-11-29",
+  "scope": "pocket",
+  "correction": "pocket.SignIn is the boundary of what the sign-in screen shows: each error it returns, on the invite and on the check of the token (/api/me), is made of transportFailure's fixed words, the host and status numbers, never an error's text or the server's message, which can quote the invite's code or the new token.",
+  "evidence": "frostyard/pocket#141 re-review 2 by openai/gpt-6.2-sol at 09e07cd: the /api/me check after the invite still showed the raw error, with a Location header or a server message that can repeat the code or the token",
+  "promoted_to": "internal/pocket/client_test.go TestSignInCheckHidesTheCredential"
+}

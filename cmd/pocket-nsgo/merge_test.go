@@ -260,13 +260,16 @@ type fakeAuth struct {
 	adopted   []github.AppToken
 	adoptGens []int
 	invalid   []int
-	opens     int
-	closes    int
-	saves     int
-	deletes   int
-	forgets   int
-	legacyOff int
-	statuses  int
+	// currentFrom is the first lease generation Invalidate calls the pair
+	// in memory; 0 is every one.
+	currentFrom int
+	opens       int
+	closes      int
+	saves       int
+	deletes     int
+	forgets     int
+	legacyOff   int
+	statuses    int
 }
 
 func newFakeAuth() *fakeAuth {
@@ -367,10 +370,11 @@ func (f *fakeAuth) DeleteAgain() error {
 	return nil
 }
 
-func (f *fakeAuth) Invalidate(tokenGen int) {
+func (f *fakeAuth) Invalidate(tokenGen int) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.invalid = append(f.invalid, tokenGen)
+	return tokenGen >= f.currentFrom
 }
 
 func (f *fakeAuth) Forget() error {

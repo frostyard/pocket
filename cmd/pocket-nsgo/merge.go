@@ -39,7 +39,7 @@ type GitHubAuth interface {
 	Adopt(tok github.AppToken, gen int) error
 	SaveAgain() error
 	DeleteAgain() error
-	Invalidate(tokenGen int)
+	Invalidate(tokenGen int) bool
 	Forget() error
 	Status() github.AppStatus
 	Legacy() (bool, error)
@@ -144,13 +144,17 @@ type ghState struct {
 	j         *journal
 
 	// The App's sign-in (ADR-0010).
-	phase         signInPhase
-	open          bool   // Open answered
-	keyErr        string // Open failed: the keyring's reason
-	held          bool   // another Pocket holds the sign-in lock
-	status        github.AppStatus
-	legacy        bool // 1 of the 2 old token keys is still kept
-	signInGen     int
+	phase     signInPhase
+	open      bool   // Open answered
+	keyErr    string // Open failed: the keyring's reason
+	held      bool   // another Pocket holds the sign-in lock
+	status    github.AppStatus
+	legacy    bool // 1 of the 2 old token keys is still kept
+	signInGen int
+	// signInEra grows by 1 at each change of signInGen. A job keeps the era
+	// it started in: unlike signInGen, which BeginSignIn takes from the
+	// source, the era never comes back to an earlier value.
+	signInEra     int
 	code          github.DeviceCode
 	codeAt        time.Time
 	pollID        int
@@ -273,7 +277,7 @@ func (a *App) checkOwners(done func()) {
 	apiFn := a.gh.api
 	a.gh.checkBusy = true
 	a.gh.checkJob++
-	job, signInGen := a.gh.checkJob, a.gh.signInGen
+	job, signInGen, era := a.gh.checkJob, a.gh.signInGen, a.gh.signInEra
 	a.ghReview()
 	gen := 0
 	ghRead(a, "Checking the GitHub App's installations", func(ctx context.Context) (github.AppCheck, error) {
@@ -290,6 +294,9 @@ func (a *App) checkOwners(done func()) {
 		// A check that started before a Sign out, or a new sign-in, says
 		// nothing of the sign-in there is now: only its own busy flag goes.
 		if signInGen != a.gh.signInGen {
+			// Its lease can be the next sign-in's pair: a 401 still
+			// marks that generation spent.
+			a.refused(err, gen)
 			if a.gh.checkJob == job {
 				a.gh.checkBusy = false
 			}
@@ -301,7 +308,7 @@ func (a *App) checkOwners(done func()) {
 			}
 			return
 		}
-		a.jobErr(err, gen)
+		a.jobErr(err, gen, era)
 		if a.gh.checkJob == job {
 			a.gh.checkBusy = false
 		}
@@ -472,7 +479,7 @@ func (a *App) ghPump() {
 		if a.gh.previews[req.key] == nil {
 			a.gh.previews[req.key] = &ghPreview{reading: 1}
 		}
-		owner, epoch, apiFn := req.ref.Owner, a.gh.epoch[req.ref.Owner], a.gh.api
+		owner, epoch, apiFn, era := req.ref.Owner, a.gh.epoch[req.ref.Owner], a.gh.api, a.gh.signInEra
 		gen := 0
 		ghRead(a, "Reading "+req.key+" on GitHub", func(ctx context.Context) (github.Preview, error) {
 			api, tokenGen, release, err := apiFn(ctx, owner)
@@ -485,30 +492,46 @@ func (a *App) ghPump() {
 			}
 			return api.Preview(ctx, req.ref)
 		}, func(p github.Preview, err error) {
-			a.jobErr(err, gen)
+			a.jobErr(err, gen, era)
 			a.gh.inflight--
 			defer a.ghPump()
 			pv := a.gh.previews[req.key]
 			if pv != nil && pv.reading > 0 {
 				pv.reading--
 			}
-			if epoch != a.gh.epoch[owner] || pv == nil {
-				return // the token changed since: this read is the old one's
-			}
-			pv.at = a.opts.Now()
-			if err != nil {
-				pv.p, pv.err = nil, err.Error()
-			} else {
-				pv.p, pv.err = &p, ""
-				if h, ok := a.gh.diff[req.key]; ok && h != p.Head {
-					delete(a.gh.diff, req.key) // a new head: open its diff again
+			// The token changed since (a 401 of this read is 1 cause): this
+			// read is the old one's, and its preview keeps nothing. A 401
+			// writes no preview either: its pair can be a replaced one,
+			// and a read of the pair now can have written the cache since.
+			var api *github.APIError
+			stale := epoch != a.gh.epoch[owner] || pv == nil ||
+				(errors.As(err, &api) && api.Status == 401)
+			if !stale {
+				pv.at = a.opts.Now()
+				if err != nil {
+					pv.p, pv.err = nil, err.Error()
+				} else {
+					pv.p, pv.err = &p, ""
+					if h, ok := a.gh.diff[req.key]; ok && h != p.Head {
+						delete(a.gh.diff, req.key) // a new head: open its diff again
+					}
 				}
 			}
+			// The dialog's row ends its wait in each case: an old read
+			// gives it an error, never a preview to confirm (#132).
 			if d := req.dialog; d != nil && d == a.gh.dialog && !d.started {
 				for _, it := range d.items {
-					if it.pr.Ref == req.key {
-						it.reading = false
+					if it.pr.Ref != req.key {
+						continue
+					}
+					it.reading = false
+					switch {
+					case !stale:
 						it.prev, it.readErr = pv.p, pv.err
+					case err != nil:
+						it.prev, it.readErr = nil, err.Error()
+					default:
+						it.prev, it.readErr = nil, staleRead
 					}
 				}
 			}
@@ -516,17 +539,21 @@ func (a *App) ghPump() {
 	}
 }
 
-// refused marks the pair of that job's generation spent on a 401: an older
-// generation changes nothing, and the next lease refreshes.
+// staleRead is a dialog row's error when the sign-in changed after or
+// during its read.
+const staleRead = "the GitHub sign-in changed since the read: close and open again"
+
+// refused marks the pair of that job's generation spent on a 401, and the
+// next lease refreshes. Only a 401 of the pair in memory drops the
+// previews: an older generation changes nothing (ADR-0010).
 func (a *App) refused(err error, tokenGen int) bool {
 	var api *github.APIError
 	if !errors.As(err, &api) || api.Status != 401 {
 		return false
 	}
-	if auth := a.opts.GitHubAuth; auth != nil {
-		auth.Invalidate(tokenGen)
+	if auth := a.opts.GitHubAuth; auth != nil && auth.Invalidate(tokenGen) {
+		a.dropPreviewsAll()
 	}
-	a.dropPreviewsAll()
 	return true
 }
 
@@ -1034,7 +1061,7 @@ func (a *App) mergeStart(d *mergeDialog, it *mergeItem) {
 		return
 	}
 	a.gh.running[op.ID] = true
-	apiFn, owner, opID, post := a.gh.api, it.ref.Owner, op.ID, a.post
+	apiFn, owner, opID, post, era := a.gh.api, it.ref.Owner, op.ID, a.post, a.gh.signInEra
 	gen := 0
 	a.githubDo("Approve + merge "+it.pr.Ref, func(ctx context.Context) github.Result {
 		api, tokenGen, release, err := apiFn(ctx, owner)
@@ -1061,7 +1088,7 @@ func (a *App) mergeStart(d *mergeDialog, it *mergeItem) {
 	}, func(res github.Result) {
 		delete(a.gh.running, opID)
 		it.tokenGen = gen
-		a.jobErr(res.Err, gen)
+		a.jobErr(res.Err, gen, era)
 		a.mergeFinished(it, op, res)
 	})
 }
@@ -1177,7 +1204,7 @@ func (a *App) settleOp(o *mergeOp, wait bool, done func(github.Result)) bool {
 		return false
 	}
 	a.gh.busy["op:"+o.ID] = true
-	apiFn, owner, id := a.gh.api, in.Preview.Ref.Owner, o.ID
+	apiFn, owner, id, era := a.gh.api, in.Preview.Ref.Owner, o.ID, a.gh.signInEra
 	gen := 0
 	a.githubDo("Reading what "+o.Intent.Ref+" became", func(ctx context.Context) github.Result {
 		api, tokenGen, release, err := apiFn(ctx, owner)
@@ -1190,7 +1217,7 @@ func (a *App) settleOp(o *mergeOp, wait bool, done func(github.Result)) bool {
 		}
 		return api.Settle(ctx, in, id, wait)
 	}, func(res github.Result) {
-		a.jobErr(res.Err, gen)
+		a.jobErr(res.Err, gen, era)
 		delete(a.gh.busy, "op:"+id)
 		done(res)
 	})
@@ -1335,7 +1362,7 @@ func (a *App) mergedState(ref string) {
 		return
 	}
 	a.gh.busy[key] = true
-	apiFn := a.gh.api
+	apiFn, era := a.gh.api, a.gh.signInEra
 	gen := 0
 	ghRead(a, "Reading the state of "+ref, func(ctx context.Context) (github.PRState, error) {
 		api, tokenGen, release, err := apiFn(ctx, r.Owner)
@@ -1348,7 +1375,7 @@ func (a *App) mergedState(ref string) {
 		}
 		return api.State(ctx, r)
 	}, func(st github.PRState, err error) {
-		a.jobErr(err, gen)
+		a.jobErr(err, gen, era)
 		delete(a.gh.busy, key)
 		if err == nil && st.State != "MERGED" {
 			a.gh.notMerged[ref] = true
@@ -1529,6 +1556,7 @@ func (a *App) githubSignIn() {
 	}
 	a.stopPoll()
 	a.gh.signInGen = auth.BeginSignIn()
+	a.gh.signInEra++
 	gen := a.gh.signInGen
 	a.gh.fail = ""
 	a.gh.phase = signInStarting
@@ -1680,6 +1708,7 @@ func (a *App) cancelSignIn() {
 	a.stopPoll()
 	a.opts.GitHubAuth.CancelSignIn(a.gh.signInGen)
 	a.gh.signInGen++
+	a.gh.signInEra++
 	a.gh.phase, a.gh.fail = signInNone, ""
 	a.ghReview()
 }
@@ -1718,6 +1747,7 @@ func (a *App) githubSignOut() {
 	}
 	a.stopPoll()
 	a.gh.signInGen++
+	a.gh.signInEra++
 	a.gh.phase, a.gh.fail = signInNone, ""
 	a.unknownOwners()
 	a.dropPreviewsAll()
@@ -1789,6 +1819,7 @@ func (a *App) signInEnded() {
 	a.stopPoll()
 	a.gh.phase = signInNone
 	a.gh.signInGen++
+	a.gh.signInEra++
 	a.unknownOwners()
 	a.dropPreviewsAll()
 	a.gh.preflight = map[string]*preflightResult{}
@@ -1796,12 +1827,20 @@ func (a *App) signInEnded() {
 }
 
 // jobErr takes a job's error: a 401 invalidates that generation, and an
-// ended sign-in stops the feature until the person signs in again.
-func (a *App) jobErr(err error, tokenGen int) {
+// ended sign-in stops the feature until the person signs in again. An
+// ended sign-in that a job of an earlier sign-in era found changes
+// nothing: the sign-in now is another, and its device code stays (#134).
+func (a *App) jobErr(err error, tokenGen, era int) {
 	if err == nil {
 		return
 	}
+	// A 401 goes by the lease's generation, whatever the era: a job that
+	// started before a Sign out can lease the next sign-in's pair, and the
+	// source ignores an older generation.
 	if a.refused(err, tokenGen) {
+		return
+	}
+	if era != a.gh.signInEra {
 		return
 	}
 	if errors.Is(err, github.ErrSignIn) || errors.Is(err, github.ErrNotSignedIn) {
@@ -1810,9 +1849,17 @@ func (a *App) jobErr(err error, tokenGen int) {
 }
 
 // dropPreviews forgets the previews of owner's PRs, and the reads of them
-// still in flight.
+// still in flight. The open dialog's rows of owner that a read ended lose
+// their preview too: no confirmation rests on it (#132).
 func (a *App) dropPreviews(owner string) {
 	a.gh.epoch[owner]++
+	if d := a.gh.dialog; d != nil && !d.started {
+		for _, it := range d.items {
+			if it.ref.Owner == owner && !it.reading {
+				it.prev, it.readErr = nil, staleRead
+			}
+		}
+	}
 	for key := range a.gh.previews {
 		if r, ok := ghRef(key); ok && r.Owner == owner {
 			delete(a.gh.previews, key)
@@ -1876,7 +1923,7 @@ func (a *App) githubPreflight() {
 	// The installations are checked again: the cards say so while it runs.
 	a.gh.preflightBusy = true
 	a.gh.preflightJob++
-	job, signInGen := a.gh.preflightJob, a.gh.signInGen
+	job, signInGen, era := a.gh.preflightJob, a.gh.signInGen, a.gh.signInEra
 	for _, owner := range githubOwners {
 		pf := a.preflightOf(owner)
 		pf.busy, pf.err = true, ""
@@ -1913,6 +1960,11 @@ func (a *App) githubPreflight() {
 		// says nothing of the sign-in there is now: only its own busy flags
 		// go.
 		if signInGen != a.gh.signInGen {
+			// Its lease can be the next sign-in's pair: a 401 still
+			// marks that generation spent.
+			if !a.refused(err, got.gen) {
+				a.refusedRows(got)
+			}
 			if a.gh.preflightJob == job {
 				a.gh.preflightBusy = false
 				for _, owner := range githubOwners {
@@ -1922,7 +1974,7 @@ func (a *App) githubPreflight() {
 			a.ghReview()
 			return
 		}
-		a.jobErr(err, got.gen)
+		a.jobErr(err, got.gen, era)
 		a.refusedRows(got)
 		if a.gh.preflightJob == job {
 			a.gh.preflightBusy = false

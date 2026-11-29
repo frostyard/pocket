@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1059,5 +1060,299 @@ func TestAnOldCheckKeepsTheInstallationsBusy(t *testing.T) {
 	loop.RunUntil(t, func() bool { return !a.checkingOwners() })
 	if got := a.ghBlocked(r); got != "" {
 		t.Errorf("after the preflight: %q", got)
+	}
+}
+
+// TestPreview401EndsTheDialogRead: a 401 on the dialog's read drops every
+// preview, but the dialog's row stops waiting, shows the error, and keeps
+// the confirmation off (#132).
+func TestPreview401EndsTheDialogRead(t *testing.T) {
+	a, loop, gh, _ := signedInApp(t, "frostyard/core#1")
+	gh.mu.Lock()
+	gh.errs["frostyard/core#1"] = &github.APIError{Status: http.StatusUnauthorized, Message: "Bad credentials"}
+	gh.mu.Unlock()
+	a.openMergeDialog(a.desk.view.Ready, false)
+	loop.RunUntil(t, func() bool { return a.gh.inflight == 0 && len(a.gh.queue) == 0 })
+	item := a.gh.dialog.items[0]
+	if item.reading || !strings.Contains(item.readErr, "Bad credentials") || item.prev != nil {
+		t.Fatalf("all reads ended, but the row has reading=%t, error=%q, preview=%v", item.reading, item.readErr, item.prev)
+	}
+	if label, on := a.confirmLabel(a.gh.dialog); on {
+		t.Errorf("the confirmation %q is on after a refused read", label)
+	}
+}
+
+// TestStaleDialogReadGivesNoPreview: a read that succeeds after a Sign out
+// ends the row's wait with an error, never with the old preview (#132).
+func TestStaleDialogReadGivesNoPreview(t *testing.T) {
+	a, loop, _, _ := signedInApp(t, "frostyard/core#1")
+	entered, answer := make(chan struct{}), make(chan struct{})
+	fake := a.gh.api
+	a.gh.api = func(ctx context.Context, owner string) (ghAPI, int, func(), error) {
+		close(entered)
+		<-answer
+		return fake(ctx, owner)
+	}
+	a.openMergeDialog(a.desk.view.Ready, false)
+	<-entered
+	a.githubSignOut()
+	close(answer)
+	loop.RunUntil(t, func() bool { return a.gh.inflight == 0 })
+	item := a.gh.dialog.items[0]
+	if item.reading || item.readErr == "" || item.prev != nil {
+		t.Fatalf("an old read gave the row reading=%t, error=%q, preview=%v", item.reading, item.readErr, item.prev)
+	}
+	if label, on := a.confirmLabel(a.gh.dialog); on {
+		t.Errorf("the confirmation %q is on after an old read", label)
+	}
+}
+
+// TestOldJobKeepsTheNewDevicePoll: a read that started before Sign out ends
+// with ErrNotSignedIn during the next sign-in's code, and the code and its
+// poll stay (#134).
+func TestOldJobKeepsTheNewDevicePoll(t *testing.T) {
+	a, loop, _, auth := signedInApp(t, "frostyard/core#1")
+	apiEntered, oldAnswer := make(chan struct{}), make(chan struct{})
+	a.gh.api = func(ctx context.Context, _ string) (ghAPI, int, func(), error) {
+		close(apiEntered)
+		select {
+		case <-oldAnswer:
+			return nil, 0, nil, github.ErrNotSignedIn
+		case <-ctx.Done():
+			return nil, 0, nil, ctx.Err()
+		}
+	}
+	p := a.desk.view.Ready[0]
+	ref, _ := ghRef(p.Ref)
+	a.ghQueuePreview(p.Ref, ref, nil)
+	a.ghPump()
+	<-apiEntered
+	a.githubSignOut()
+	loop.RunUntil(t, func() bool { return !a.gh.status.SignedIn })
+	auth.holdPoll(t)
+	a.githubSignIn()
+	loop.RunUntil(t, func() bool { return a.gh.phase == signInCode })
+	gen := a.gh.signInGen
+	oldAnswer <- struct{}{}
+	loop.RunUntil(t, func() bool { return a.gh.inflight == 0 })
+	if a.gh.phase != signInCode || a.gh.cancelPoll == nil || a.gh.signInGen != gen {
+		t.Fatalf("the old job ended the new device poll: phase=%d (code=%d), generation=%d (want %d), poll active=%t",
+			a.gh.phase, signInCode, a.gh.signInGen, gen, a.gh.cancelPoll != nil)
+	}
+}
+
+// TestCurrentJobStillEndsTheSignIn: a job of the sign-in now that finds it
+// ended still stops the feature.
+func TestCurrentJobStillEndsTheSignIn(t *testing.T) {
+	a, loop, _, auth := signedInApp(t, "frostyard/core#1")
+	auth.set(github.AppToken{}, false)
+	gen := a.gh.signInGen
+	a.jobErr(github.ErrSignIn, 0, a.gh.signInEra)
+	loop.Flush()
+	if a.gh.phase != signInNone || a.gh.signInGen != gen+1 {
+		t.Fatalf("a current job's ended sign-in: phase=%d, generation=%d (want %d)", a.gh.phase, a.gh.signInGen, gen+1)
+	}
+}
+
+// mergeGatedGH holds the preview read of 1 ref until its gate closes.
+type mergeGatedGH struct {
+	*fakeGH
+	ref  string
+	gate chan struct{}
+}
+
+func (g mergeGatedGH) Preview(ctx context.Context, r github.Ref) (github.Preview, error) {
+	if r.String() == g.ref {
+		<-g.gate
+	}
+	return g.fakeGH.Preview(ctx, r)
+}
+
+// TestBatch401DropsTheReadRows: in a batch, a row read before another
+// row's 401 loses its preview, and the confirmation stays off (#132).
+func TestBatch401DropsTheReadRows(t *testing.T) {
+	a, loop, gh, _ := signedInApp(t, "frostyard/core#1", "frostyard/core#2")
+	gate := make(chan struct{})
+	a.gh.api = func(ctx context.Context, owner string) (ghAPI, int, func(), error) {
+		_, gen, release, err := gh.lease(ctx, owner)
+		return mergeGatedGH{fakeGH: gh, ref: "frostyard/core#2", gate: gate}, gen, release, err
+	}
+	a.openMergeDialog(a.desk.view.Ready, true)
+	d := a.gh.dialog
+	if len(d.items) != 2 {
+		t.Fatalf("the batch has %d rows, want 2", len(d.items))
+	}
+	loop.RunUntil(t, func() bool { return !d.items[0].reading })
+	if d.items[0].prev == nil {
+		t.Fatalf("the first row has no preview: %q", d.items[0].readErr)
+	}
+	gh.mu.Lock()
+	gh.errs["frostyard/core#2"] = &github.APIError{Status: http.StatusUnauthorized, Message: "Bad credentials"}
+	gh.mu.Unlock()
+	close(gate)
+	loop.RunUntil(t, func() bool { return a.gh.inflight == 0 && len(a.gh.queue) == 0 })
+	for i, it := range d.items {
+		if it.reading || it.prev != nil || it.readErr == "" {
+			t.Errorf("row %d after the 401: reading=%t, preview=%v, error=%q", i, it.reading, it.prev, it.readErr)
+		}
+	}
+	if label, on := a.confirmLabel(d); on {
+		t.Errorf("the confirmation %q is on after a 401 dropped the previews", label)
+	}
+}
+
+// TestOldJob401InvalidatesItsLease: a read that started before Sign out
+// and leased the next sign-in's pair still marks that pair spent on a 401.
+func TestOldJob401InvalidatesItsLease(t *testing.T) {
+	a, loop, gh, auth := signedInApp(t, "frostyard/core#1")
+	gh.mu.Lock()
+	gh.errs["frostyard/core#1"] = &github.APIError{Status: http.StatusUnauthorized, Message: "Bad credentials"}
+	gh.mu.Unlock()
+	entered, lease := make(chan struct{}), make(chan struct{})
+	a.gh.api = func(ctx context.Context, owner string) (ghAPI, int, func(), error) {
+		close(entered)
+		<-lease
+		return gh.lease(ctx, owner)
+	}
+	p := a.desk.view.Ready[0]
+	ref, _ := ghRef(p.Ref)
+	a.ghQueuePreview(p.Ref, ref, nil)
+	a.ghPump()
+	<-entered
+	a.githubSignOut()
+	loop.RunUntil(t, func() bool { return !a.gh.status.SignedIn })
+	// The next sign-in's pair is in place when the old job leases.
+	auth.set(github.AppToken{Login: github.Login}, true)
+	close(lease)
+	loop.RunUntil(t, func() bool { return a.gh.inflight == 0 })
+	taken, _ := gh.leases()
+	auth.mu.Lock()
+	invalid := slices.Clone(auth.invalid)
+	auth.mu.Unlock()
+	if !slices.Contains(invalid, taken) {
+		t.Fatalf("the 401 on lease %d invalidated %v", taken, invalid)
+	}
+}
+
+// TestOld401KeepsTheNewDialog: a 401 on a pair that is no longer the 1 in
+// memory changes nothing: the dialog of the sign-in now stays ready
+// (ADR-0010).
+func TestOld401KeepsTheNewDialog(t *testing.T) {
+	a, loop, gh, auth := signedInApp(t, "frostyard/core#1")
+	a.openMergeDialog(a.desk.view.Ready, false)
+	loop.RunUntil(t, func() bool { return a.gh.inflight == 0 && len(a.gh.queue) == 0 })
+	if _, on := a.confirmLabel(a.gh.dialog); !on {
+		t.Fatalf("the dialog is not ready: %q", a.gh.dialog.items[0].readErr)
+	}
+	taken, _ := gh.leases()
+	auth.mu.Lock()
+	auth.currentFrom = taken
+	auth.mu.Unlock()
+	a.jobErr(&github.APIError{Status: http.StatusUnauthorized, Message: "Bad credentials"}, taken-1, a.gh.signInEra-1)
+	item := a.gh.dialog.items[0]
+	if label, on := a.confirmLabel(a.gh.dialog); !on || item.prev == nil {
+		t.Fatalf("an old pair's 401 changed the dialog: %q on=%t, error=%q", label, on, item.readErr)
+	}
+	if got := auth.invalidated(); !slices.Contains(got, taken-1) {
+		t.Errorf("the old generation was not given to the source: %v", got)
+	}
+}
+
+// mergeHoldLease makes every lease wait until release closes; entered
+// closes when the first one asks.
+func mergeHoldLease(a *App, gh *fakeGH) (entered, release chan struct{}) {
+	entered, release = make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	a.gh.api = func(ctx context.Context, owner string) (ghAPI, int, func(), error) {
+		once.Do(func() { close(entered) })
+		<-release
+		return gh.lease(ctx, owner)
+	}
+	return entered, release
+}
+
+// TestOldChecks401InvalidatesItsLease: an installation check and a
+// preflight that started before Sign out and leased the next sign-in's pair
+// still mark that pair spent on a 401.
+func TestOldChecks401InvalidatesItsLease(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		start func(a *App)
+		busy  func(a *App) bool
+	}{
+		{"installation check", func(a *App) { a.checkOwners(nil) }, func(a *App) bool { return a.gh.checkBusy }},
+		{"preflight", func(a *App) { a.githubPreflight() }, func(a *App) bool { return a.preflightBusy() }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, loop, gh, auth := signedInApp(t, "frostyard/core#1")
+			gh.mu.Lock()
+			gh.appErr = &github.APIError{Status: http.StatusUnauthorized, Message: "Bad credentials"}
+			gh.mu.Unlock()
+			entered, release := mergeHoldLease(a, gh)
+			tc.start(a)
+			<-entered
+			a.githubSignOut()
+			loop.RunUntil(t, func() bool { return !a.gh.status.SignedIn })
+			// The next sign-in's pair is in place when the old job leases.
+			auth.set(github.AppToken{Login: github.Login}, true)
+			close(release)
+			loop.RunUntil(t, func() bool { return !tc.busy(a) })
+			taken, _ := gh.leases()
+			if got := auth.invalidated(); !slices.Contains(got, taken) {
+				t.Fatalf("the 401 on lease %d invalidated %v", taken, got)
+			}
+		})
+	}
+}
+
+// mergeRefusedGH answers 401 to every preview read, after its gate closes.
+type mergeRefusedGH struct {
+	*fakeGH
+	gate chan struct{}
+}
+
+func (g mergeRefusedGH) Preview(_ context.Context, r github.Ref) (github.Preview, error) {
+	<-g.gate
+	return github.Preview{Ref: r}, &github.APIError{Status: http.StatusUnauthorized, Message: "Bad credentials"}
+}
+
+// TestOld401KeepsANewerPreview: a 401 of a replaced pair that comes after
+// a read of the pair now leaves that read's preview in the cache.
+func TestOld401KeepsANewerPreview(t *testing.T) {
+	const key = "frostyard/core#1"
+	a, loop, gh, auth := signedInApp(t, key)
+	fake, gate := a.gh.api, make(chan struct{})
+	// leased gives the old read's generation once it holds its lease: the
+	// newer read must lease after it, so its generation is the higher.
+	leased := make(chan int, 1)
+	a.gh.api = func(ctx context.Context, owner string) (ghAPI, int, func(), error) {
+		_, gen, release, err := gh.lease(ctx, owner)
+		leased <- gen
+		return mergeRefusedGH{fakeGH: gh, gate: gate}, gen, release, err
+	}
+	ref, _ := ghRef(key)
+	a.ghQueuePreview(key, ref, nil)
+	a.ghPump()
+	oldGen := <-leased
+	// The pair refreshed: the next read is of the pair now, and sees a new head.
+	a.gh.api = fake
+	head := oid('e')
+	gh.mu.Lock()
+	gh.previews[key] = preview(key, head)
+	gh.mu.Unlock()
+	a.ghQueuePreview(key, ref, nil)
+	a.ghPump()
+	loop.RunUntil(t, func() bool { pv := a.gh.previews[key]; return pv != nil && pv.p != nil && pv.p.Head == head })
+	taken, _ := gh.leases()
+	if taken <= oldGen {
+		t.Fatalf("the newer read leased generation %d, not after the old read's %d", taken, oldGen)
+	}
+	auth.mu.Lock()
+	auth.currentFrom = taken
+	auth.mu.Unlock()
+	close(gate)
+	loop.RunUntil(t, func() bool { return a.gh.inflight == 0 })
+	if pv := a.gh.previews[key]; pv == nil || pv.p == nil || pv.p.Head != head || pv.err != "" {
+		t.Fatalf("the old 401 replaced the newer preview: %+v", pv)
 	}
 }
