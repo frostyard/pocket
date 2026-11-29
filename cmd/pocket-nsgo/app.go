@@ -96,9 +96,11 @@ type App struct {
 	started bool
 
 	// What the server said.
-	hello    *pocket.Hello
-	sessions []pocket.Session
-	byID     map[int]*pocket.Session
+	hello              *pocket.Hello
+	sessions           []pocket.Session
+	sessionListVersion uint64
+	sessionEdits       map[sessionEditKey]bool
+	byID               map[int]*pocket.Session
 	// skew is the server's clock minus ours.
 	skew time.Duration
 
@@ -338,6 +340,7 @@ func (a *App) reset() {
 	a.hello = nil
 	a.notified = map[string]time.Time{}
 	a.notes.reset()
+	a.sessionEdits = nil
 	a.sessions = nil
 	a.byID = map[int]*pocket.Session{}
 	a.view = pocket.NewView()
@@ -578,6 +581,7 @@ func (a *App) decode(ev pocket.Event, v any) bool {
 
 // setSessions takes a new session list.
 func (a *App) setSessions(list []pocket.Session) {
+	a.sessionListVersion++
 	a.invalidateDerived()
 	a.sessions = list
 	a.byID = make(map[int]*pocket.Session, len(list))

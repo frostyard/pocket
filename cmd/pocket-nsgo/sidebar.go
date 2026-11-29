@@ -157,6 +157,23 @@ func (a *App) togglePin(id int) {
 	a.saveSettings()
 }
 
+type sessionEditKey struct {
+	id    int
+	field string
+}
+
+func (a *App) beginSessionEdit(key sessionEditKey) bool {
+	if a.sessionEdits[key] {
+		a.toast("A session edit is still pending")
+		return false
+	}
+	if a.sessionEdits == nil {
+		a.sessionEdits = make(map[sessionEditKey]bool)
+	}
+	a.sessionEdits[key] = true
+	return true
+}
+
 func (a *App) rename(id int, name string) {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -166,6 +183,11 @@ func (a *App) rename(id int, name string) {
 	if s == nil {
 		return
 	}
+	key := sessionEditKey{id, "Title"}
+	if !a.beginSessionEdit(key) {
+		return
+	}
+	version := a.sessionListVersion
 	old := s.Title
 	// Shows at once; the next list confirms it, and a failed write puts the
 	// old name back unless something newer replaced it (#150).
@@ -173,11 +195,12 @@ func (a *App) rename(id int, name string) {
 	a.request("Renaming the session", func(ctx context.Context, c *pocket.Client) error {
 		return c.UpdateSession(ctx, id, &name, nil)
 	}, func(err error) {
+		delete(a.sessionEdits, key)
 		if err == nil {
 			return
 		}
 		a.updateSession(id, func(s *pocket.Session) {
-			if s.Title == name {
+			if a.sessionListVersion == version && s.Title == name {
 				s.Title = old
 			}
 		})
@@ -190,6 +213,11 @@ func (a *App) archive(id int, archived bool) {
 	if s == nil {
 		return
 	}
+	key := sessionEditKey{id, "Archived"}
+	if !a.beginSessionEdit(key) {
+		return
+	}
+	version := a.sessionListVersion
 	old := s.Archived
 	a.updateSession(id, func(s *pocket.Session) { s.Archived = archived })
 	if archived && id == a.current {
@@ -199,11 +227,12 @@ func (a *App) archive(id int, archived bool) {
 	a.request(what, func(ctx context.Context, c *pocket.Client) error {
 		return c.UpdateSession(ctx, id, nil, &archived)
 	}, func(err error) {
+		delete(a.sessionEdits, key)
 		if err == nil {
 			return
 		}
 		a.updateSession(id, func(s *pocket.Session) {
-			if s.Archived == archived {
+			if a.sessionListVersion == version && s.Archived == archived {
 				s.Archived = old
 			}
 		})

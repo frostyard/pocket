@@ -116,3 +116,23 @@ func TestSessionEditArchiveUpdatesDerivedViews(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionEditPendingRenameKeepsConfirmedState(t *testing.T) {
+	for _, snapshot := range []bool{false, true} {
+		a, loop, _, served := sessionEditApp(t, http.StatusInternalServerError)
+		a.rename(7, "First")
+		a.rename(7, "Second")
+		if got := a.byID[7].Title; got != "First" {
+			t.Fatalf("pending title %q", got)
+		}
+		want := "Session"
+		if snapshot {
+			want = "First"
+			a.setSessions([]pocket.Session{{ID: 7, Title: want}})
+		}
+		loop.RunUntil(t, func() bool { return len(a.sessionEdits) == 0 })
+		if got := a.byID[7].Title; got != want || served.Load() != 1 {
+			t.Fatalf("title %q, writes %d, want %q and one write", got, served.Load(), want)
+		}
+	}
+}
