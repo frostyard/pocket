@@ -64,9 +64,33 @@ func (s *sseReader) Next() (Event, error) {
 		case "id":
 			ev.ID = value
 		case "retry":
-			if ms, err := strconv.Atoi(value); err == nil {
-				s.retry = time.Duration(ms) * time.Millisecond
+			if d, ok := parseRetry(value); ok {
+				s.retry = d
 			}
 		}
 	}
+}
+
+// MaxRetry bounds the reconnection time a server's retry field can ask for:
+// longer than the client's own longest wait, and never long enough to
+// overflow a time.Duration (#151).
+const MaxRetry = time.Hour
+
+// parseRetry reads a retry field: ASCII digits only, as the event stream
+// format says, in milliseconds, capped at MaxRetry. Anything else is
+// ignored.
+func parseRetry(value string) (time.Duration, bool) {
+	if value == "" {
+		return 0, false
+	}
+	for _, c := range value {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+	}
+	ms, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || ms > MaxRetry.Milliseconds() {
+		return MaxRetry, true // digits too many for an int64 are a long wait too
+	}
+	return time.Duration(ms) * time.Millisecond, true
 }

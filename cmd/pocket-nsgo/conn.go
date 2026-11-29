@@ -165,15 +165,21 @@ func (a *App) streamEnded(ctx context.Context, retry time.Duration, err error) {
 	})
 }
 
+// maxBackoff is the longest wait before a try.
+const maxBackoff = 30 * time.Second
+
 // backoff is the wait before the nth try: the server's retry at first,
 // then doubling to 30 s, with jitter so many windows do not come at once.
+// The retry is capped before it doubles, so no retry overflows (#151).
 func backoff(n int, retry time.Duration) time.Duration {
 	base := retry
 	if base <= 0 {
 		base = 1500 * time.Millisecond
 	}
-	d := base << min(n-1, 5)
-	d = min(d, 30*time.Second)
+	d := min(base, maxBackoff)
+	for range min(max(n-1, 0), 5) {
+		d = min(2*d, maxBackoff)
+	}
 	return d/2 + time.Duration(rand.Int64N(int64(d/2)+1))
 }
 

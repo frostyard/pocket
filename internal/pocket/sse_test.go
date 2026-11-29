@@ -25,3 +25,30 @@ func TestSSEReaderReadsEvents(t *testing.T) {
 		t.Fatalf("end = %v", err)
 	}
 }
+
+// A retry field too large for a time.Duration is capped, and one that is
+// not plain digits is ignored (#151).
+func TestSSEReaderBoundsRetry(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  time.Duration
+	}{
+		{"2000", 2 * time.Second},
+		{"0", 0},
+		{"3600001", MaxRetry},
+		{"9223372036854775807", MaxRetry},
+		{"99999999999999999999999", MaxRetry},
+		{"-5", 0},
+		{"+5", 0},
+		{"1.5", 0},
+		{"", 0},
+	} {
+		r := newSSEReader(strings.NewReader("retry: " + tc.value + "\ndata: x\n\n"))
+		if _, err := r.Next(); err != nil {
+			t.Fatalf("retry %q: %v", tc.value, err)
+		}
+		if r.retry != tc.want {
+			t.Errorf("retry %q = %v, want %v", tc.value, r.retry, tc.want)
+		}
+	}
+}
