@@ -181,7 +181,9 @@ starts the app with NSGo's dev tool, and `make app` packages it.
   and waiting rows can be dropped. Failed rows reopen, and unknown rows can be
   linked to a thread or marked failed. Forms retain the revision they opened
   on. Conflicts refresh the same board; a failed supervisor read restores the
-  displayed board's choice. An uncertain retry retains its operation key.
+  displayed board's choice. An uncertain retry retains its operation key,
+  whose time is the server's clock (the hello's `server.now`), not the
+  desktop's: the Desk refuses a key more than 10 minutes ahead of its own.
   A waiting row whose launch the Desk's opt-in meter hold holds
   (`held: { reason, at }`) says "held: <reason> · since HH:MM". Row details
   also show the times the pick bound its start and end ("starts 22:00 · ends
@@ -464,14 +466,19 @@ PiP's); a second press waits for the first, the new session opens, and a
 failed send again stays in its dialog. An entry the view sent shortened (a
 call's arguments, a result's or a command's output) has **Show all**, which
 reads it in full (`GET /api/c/:id/entry/:id`) for the visit, without changing
-the stored rows, or says what failed with Try again. While a run waits for its
+the stored rows, or says what failed with Try again. What it read shows
+whole, however long; a preview over 20,000 bytes keeps its first and last
+10,000. While a run waits for its
 provider's usage limit, a banner says until when, with **Try now**
 (`POST /api/c/:id/limit/retry`); the server takes one try each 30 seconds,
 and a press it ignores says "Already trying".
 Approvals and questions dock above the composer, and scroll past half the
 pane's height. The dock gives way to the queue dock and to the composer when
 they are taller together than the pane, so a long question never pushes the
-composer, or its own Answer button, out of the window.
+composer, or its own Answer button, out of the window. On a question's field
+of several choices with an own answer, a choice replaces the own answer and
+an own answer replaces the choices, as in the web app: Answer sends what the
+card shows.
 
 Above the composer, under the queue, a session's subagents show in a bar, as
 the web app's subagents bar shows them (`cmd/pocket-nsgo/subagents_pin.go`, from
@@ -492,7 +499,8 @@ The right panel (Details) holds, for an open session, its identity, its
 facts, the shift goal, the Goal group, Usage, Changes and files, the browser
 watch, Background tasks, schedules and subagents. Usage shows spend beside the
 session's budget, speed, cache, and meters of the context used and of the
-budget; the server's owner sets, edits or clears the budget there in dollars
+budget; its stat tiles wrap to a second line when they do not fit the pane,
+so each value stays whole; the server's owner sets, edits or clears the budget there in dollars
 (more than 0, at most 1,000,000; `POST /api/spend` for the session).
 
 The inspector opens Changes and files in a native sheet. Changes show the

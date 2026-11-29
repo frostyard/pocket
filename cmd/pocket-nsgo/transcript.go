@@ -676,11 +676,11 @@ type userValue struct {
 
 // shellValue is what a shell command run in the session shows: Short
 // while its output is shortened and not read in full, Busy while it is
-// read, Err when that failed.
+// read, Err when that failed, Whole once it is read in full.
 type shellValue struct {
 	Command, By, Status, Output string
 	Entry                       int
-	Short, Busy                 bool
+	Short, Busy, Whole          bool
 	Err                         string
 }
 
@@ -750,7 +750,7 @@ func (a *App) rowValueOf(it *item) rowValue {
 		busy, err, full := a.fullState(e.ID)
 		switch {
 		case full != nil:
-			v.Shell.Output = full.Output
+			v.Shell.Output, v.Shell.Whole = full.Output, true
 		case e.Truncated > 0:
 			v.Shell.Short, v.Shell.Busy, v.Shell.Err = true, busy, err
 		}
@@ -1084,6 +1084,9 @@ type callValue struct {
 	Code       string
 	Diff, Path string
 	Output     string
+	// CodeWhole and OutputWhole say Show all read them in full: they
+	// show whole, where a preview keeps the start and the end.
+	CodeWhole, OutputWhole bool
 	// Read lists the entries to read in full while the view sent the call
 	// or its result shortened; Busy while they are read, Err when that
 	// failed.
@@ -1111,6 +1114,8 @@ func (a *App) callRow(cx *core.Scope, id string, get func() *call) core.Node {
 			return v
 		}
 		v.Read, v.Busy, v.Err = read, busy, err
+		readInFull := func(entry int) bool { _, _, full := a.fullState(entry); return entry != 0 && full != nil }
+		v.CodeWhole = len(cl.block.Clipped) > 0 && readInFull(cl.entry)
 		if cmd, ok := b.Args["command"].(string); ok && strings.Contains(cmd, "\n") {
 			v.Code = cmd
 		} else if len(b.Args) > 0 && (toolSubject(b) == "" || len(cl.block.Clipped) > 0) {
@@ -1120,6 +1125,7 @@ func (a *App) callRow(cx *core.Scope, id string, get func() *call) core.Node {
 		}
 		switch {
 		case result != nil:
+			v.OutputWhole = cl.result != nil && cl.result.Clipped > 0 && readInFull(cl.result.ID)
 			if diff := diffOf(result.Details); diff != "" {
 				v.Diff, v.Path = diff, firstNonEmpty(stringArg(b, "path"), stringArg(b, "file_path"))
 			} else if strings.TrimSpace(result.Text) != "" {
@@ -1149,13 +1155,13 @@ func (a *App) callRow(cx *core.Scope, id string, get func() *call) core.Node {
 		if open {
 			var body []core.Node
 			if v.Code != "" {
-				body = append(body, codeBox(cx, v.Code, commandHeight))
+				body = append(body, codeBox(cx, v.Code, commandHeight, v.CodeWhole))
 			}
 			switch {
 			case v.Diff != "":
-				body = append(body, diffBox(cx, v.Path, v.Diff))
+				body = append(body, diffBox(cx, v.Path, v.Diff, v.OutputWhole))
 			case v.Output != "":
-				body = append(body, codeBox(cx, v.Output, outputHeight))
+				body = append(body, codeBox(cx, v.Output, outputHeight, v.OutputWhole))
 			}
 			if len(v.Read) > 0 {
 				read := v.Read
@@ -1206,24 +1212,32 @@ func clipText(text string) string {
 	return text
 }
 
-// codeBox shows text in the code face, scrolled within most points.
-func codeBox(cx *core.Scope, text string, most core.Points) core.Node {
+// codeBox shows text in the code face, scrolled within most points. A
+// preview keeps the start and the end of a long text; whole is a text the
+// person read in full with Show all, which shows all of it.
+func codeBox(cx *core.Scope, text string, most core.Points, whole bool) core.Node {
+	if whole {
+		text = strings.TrimRight(text, "\n")
+	} else {
+		text = clipText(text)
+	}
 	colors := ui.ColorsOf(cx)
 	return core.Scroll{Style: core.Style{MaxHeight: core.Pt(most), CornerRadius: ui.RadiusSmall, Overflow: core.Hidden},
 		StyleFunc: func() core.Style { return core.Style{Background: colors.Inset()} },
 		Children: []core.Node{core.Scroll{Horizontal: true, Children: []core.Node{
-			core.Text{Content: clipText(text), Selectable: core.SelectableOn,
+			core.Text{Content: text, Selectable: core.SelectableOn,
 				Style:     ui.TypeCode.Merge(core.Style{WhiteSpace: core.WhiteSpaceNoWrap, Padding: core.Symmetric(workspaceui.SpaceS, workspaceui.SpaceM)}),
 				StyleFunc: ui.Colored(colors.Code)},
 		}}}}
 }
 
 // diffBox shows an edit's diff in NSGo's diff view, its lines numbered as
-// in the file; a diff it cannot read shows as code.
-func diffBox(cx *core.Scope, path, diff string) core.Node {
+// in the file; a diff it cannot read shows as code, whole when Show all
+// read it in full.
+func diffBox(cx *core.Scope, path, diff string, whole bool) core.Node {
 	patch, lines, ok := editPatch(path, diff)
 	if !ok {
-		return codeBox(cx, diff, diffHeight)
+		return codeBox(cx, diff, diffHeight, whole)
 	}
 	// The view scrolls within its own height: the lines, the file's head
 	// and each hunk's separator, up to the most a diff shows.
@@ -1330,7 +1344,7 @@ func (a *App) shellRow(cx *core.Scope, s shellValue) core.Node {
 	}
 	children := []core.Node{row(head...)}
 	if strings.TrimSpace(s.Output) != "" {
-		children = append(children, codeBox(cx, s.Output, shellHeight))
+		children = append(children, codeBox(cx, s.Output, shellHeight, s.Whole))
 	}
 	if s.Short {
 		entry := s.Entry

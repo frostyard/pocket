@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
+	"github.com/nsgo-dev/nsgo/ui"
 
 	"github.com/frostyard/pocket/internal/pocket"
 )
@@ -521,4 +523,31 @@ func TestPicturesSessionOwner(t *testing.T) {
 	app.Find("id:instructions-dialog")
 	app.Settle()
 	app.Screenshot("session-owner-instructions")
+}
+
+// Details > Usage keeps each stat's value whole at the pane's default
+// width when the session has all 4 stats: the tiles wrap rather than cut
+// every value to "…" (frostyard/pocket#136).
+func TestOwnerUsageKeepsFourValuesWhole(t *testing.T) {
+	app, _ := startOwner(t, "owner", &ownerServer{}, func(v *pocket.View) {
+		v.Stats.TokensPerSec = 90
+		v.Stats.CacheRate = 0.71
+		v.Conversation.Spend.Spent = 12.34
+	})
+	values := map[string]string{"spent": "$12.34", "budget": "No limit", "speed": "90 tok/s", "cache": "71%"}
+	// The width each value takes on 1 line with all the room it needs.
+	natural := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var texts []core.Node
+		for _, v := range values {
+			texts = append(texts, core.View{Style: core.Style{Direction: core.Row}, Children: []core.Node{oneLine(v, ui.TypeLabel)}})
+		}
+		return core.View{Children: texts}
+	}, nsgotest.Size(1440, 900), nsgotest.Idiom(core.IdiomDesktop))
+	for id, v := range values {
+		want := natural.Find("text:" + v).WindowFrame().Size.Width
+		got := app.Find("id:usage-" + id + " >> text:" + v).WindowFrame().Size.Width
+		if got < want {
+			t.Errorf("the %s tile cuts %q to %v of its %v points", id, v, got, want)
+		}
+	}
 }

@@ -364,6 +364,56 @@ func TestEntryActsShowAllCall(t *testing.T) {
 	}
 }
 
+// Show all shows the whole output the server sent, also past 20,000
+// bytes: the middle is not cut out of a shell's or a call's output
+// (frostyard/pocket#133).
+func TestEntryActsShowAllShowsTheWholeLongOutput(t *testing.T) {
+	const middle = "MIDDLE LINE FROM SERVER"
+	output := strings.Repeat("a\n", 5020) + middle + "\n" + strings.Repeat("b\n", 5020)
+	app, a, srv := entryActsWindow(t, nil,
+		&pocket.Entry{ID: 5, Kind: "shell", Command: "make test", Output: "clipped output", Status: "done", Truncated: len(output)},
+		&pocket.Entry{ID: 12, Kind: "assistant", StopReason: "toolUse", Blocks: []pocket.Block{
+			{Type: "toolCall", ID: "c1", Name: "bash", Args: map[string]any{"command": "make test"}}}},
+		&pocket.Entry{ID: 13, Kind: "toolResult", CallID: "c1", Text: "clipped result", Clipped: len(output)})
+	shell, _ := json.Marshal(pocket.Entry{ID: 5, Kind: "shell", Command: "make test", Output: output, Status: "done"})
+	result, _ := json.Marshal(pocket.Entry{ID: 13, Kind: "toolResult", CallID: "c1", Text: output})
+	srv.on("GET /api/c/7/entry/5", entryActsJSON(200, string(shell)))
+	srv.on("GET /api/c/7/entry/13", entryActsJSON(200, string(result)))
+	app.Press("id:show-all-5")
+	app.Press("id:call:c1 >> role:button")
+	app.Press("id:show-all-call:c1")
+	inspectorWait(t, app, func() bool {
+		_, _, s := a.fullState(5)
+		_, _, r := a.fullState(13)
+		return s != nil && r != nil
+	})
+	app.Settle()
+	for _, row := range []string{"id:shell-row", "id:call:c1"} {
+		if !app.Exists(row + " >> text:" + middle) {
+			t.Errorf("%s hid %q of the %d bytes Show all read", row, middle, len(output))
+		}
+	}
+}
+
+// A long preview the view sent whole, which Show all did not read, keeps
+// its start and end alone: only Show all lifts the bound on what a code
+// box shows (frostyard/pocket#133).
+func TestEntryActsLongPreviewStaysBounded(t *testing.T) {
+	const middle = "MIDDLE OF A PREVIEW"
+	output := strings.Repeat("a\n", 5020) + middle + "\n" + strings.Repeat("b\n", 5020)
+	app, _, _ := entryActsWindow(t, nil,
+		&pocket.Entry{ID: 12, Kind: "assistant", StopReason: "toolUse", Blocks: []pocket.Block{
+			{Type: "toolCall", ID: "c1", Name: "bash", Args: map[string]any{"command": "make lint"}}}},
+		&pocket.Entry{ID: 13, Kind: "toolResult", CallID: "c1", Text: output})
+	app.Press("id:call:c1 >> role:button")
+	if !app.Exists("id:call:c1 >> text:a\na\n") {
+		t.Fatalf("the preview shows nothing: %q", app.Texts())
+	}
+	if app.Exists("id:call:c1 >> text:" + middle) {
+		t.Errorf("a preview of %d bytes shows whole: only Show all lifts the bound", len(output))
+	}
+}
+
 // Reading an entry in full changes what its row shows, not the rows: the
 // stored rows are not built again.
 func TestEntryActsFullKeepsTheStoredRows(t *testing.T) {
