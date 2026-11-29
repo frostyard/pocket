@@ -250,9 +250,22 @@ func TestAskNamedChoiceReplacesOther(t *testing.T) {
 	if got := app.Find(other).Text; got != "" {
 		t.Fatalf("the own answer still shows %q after a choice replaced it", got)
 	}
-	// Typing an own answer replaces the choices.
+	// An own answer that reads as a choice's label is no choice: a choice
+	// replaces it, also the choice of that label.
 	app.Type("label:Other answer >> nth=1", "Inbox")
+	if app.Find("role:button Inbox").Props.Selected {
+		t.Fatal("an own answer shows as the choice of its label")
+	}
 	app.Press("role:button Board")
+	if got := a.composer.answers["ask3"]["scope"]; got != "Board" {
+		t.Fatalf("Board after the own answer \"Inbox\" keeps it: %q", got)
+	}
+	app.Type("label:Other answer >> nth=1", "Inbox")
+	app.Press("role:button Inbox")
+	if got := a.composer.answers["ask3"]["scope"]; got != "Inbox" {
+		t.Fatalf("Inbox after the own answer \"Inbox\" is %q", got)
+	}
+	// Typing an own answer replaces the choices.
 	app.Type("label:Other answer >> nth=1", "The rail")
 	if got := a.composer.answers["ask3"]["scope"]; got != "The rail" {
 		t.Fatalf("the own answer keeps the choices: %q", got)

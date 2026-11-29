@@ -60,6 +60,10 @@ type composer struct {
 	// approval and field.
 	answers  map[string]map[string]string
 	answered map[string]bool
+	// own marks the fields of choices whose answer is an own answer the
+	// person typed, by approval and field: a typed text never counts as a
+	// choice, even when it reads as one.
+	own map[string]map[string]bool
 	// pin is the subagents bar's state above the field: which session's
 	// list is unfolded, and what each session's bar was put away after.
 	pin subagentPin
@@ -186,7 +190,7 @@ func (cp *composer) resetRequests() {
 	cp.files = nil
 	cp.picking, cp.queueBusy = false, false
 	cp.queueRecovered = nil
-	cp.answered, cp.answers = nil, nil
+	cp.answered, cp.answers, cp.own = nil, nil, nil
 	cp.prompts, cp.promptsFor = nil, 0
 	// The peeks watched and the unfolded list belong to the sessions of the
 	// sign-in left: a session ID is that server's.
@@ -424,18 +428,32 @@ func choiceChosen(value, label string, multiple bool) bool {
 	return slices.Contains(strings.Split(value, "\n"), label)
 }
 
-// toggleChoice chooses label, or takes it back on a field of several
-// choices. The value keeps the labels of chosen choices alone: a choice
-// replaces an own answer, as typing an own answer replaces the choices.
-func toggleChoice(value, label string, multiple bool, choices []pocket.AskChoice) string {
+// ownAnswer reports whether value, a field's starting value, is an own
+// answer rather than its choices: a value that is not the labels of
+// choices alone.
+func ownAnswer(value string, choices []pocket.AskChoice, multiple bool) bool {
+	if value == "" {
+		return false
+	}
+	parts := []string{value}
+	if multiple {
+		parts = strings.Split(value, "\n")
+	}
+	for _, part := range parts {
+		if !slices.ContainsFunc(choices, func(ch pocket.AskChoice) bool { return ch.Label == part }) {
+			return true
+		}
+	}
+	return false
+}
+
+func toggleChoice(value, label string, multiple bool) string {
 	if !multiple {
 		return label
 	}
 	var parts []string
-	for _, part := range strings.Split(value, "\n") {
-		if slices.ContainsFunc(choices, func(ch pocket.AskChoice) bool { return ch.Label == part }) {
-			parts = append(parts, part)
-		}
+	if value != "" {
+		parts = strings.Split(value, "\n")
 	}
 	if i := slices.Index(parts, label); i >= 0 {
 		parts = slices.Delete(parts, i, i+1)
@@ -1001,28 +1019,33 @@ func approvalSubjectBox(cx *core.Scope, text string) core.Node {
 }
 
 // askAnswers returns the answers filled in on question ap, starting from
-// the values its fields bring.
-func (a *App) askAnswers(ap pocket.Approval) map[string]string {
+// the values its fields bring, and which fields of choices hold an own
+// answer.
+func (a *App) askAnswers(ap pocket.Approval) (map[string]string, map[string]bool) {
 	cp := &a.composer
 	if cp.answers == nil {
 		cp.answers = map[string]map[string]string{}
 	}
-	vals := cp.answers[ap.ID]
-	if vals == nil {
-		vals = map[string]string{}
+	if cp.own == nil {
+		cp.own = map[string]map[string]bool{}
+	}
+	vals, own := cp.answers[ap.ID], cp.own[ap.ID]
+	if vals == nil || own == nil {
+		vals, own = map[string]string{}, map[string]bool{}
 		for _, f := range ap.Form.Fields {
 			vals[f.Name] = f.Value
+			own[f.Name] = len(f.Choices) > 0 && ownAnswer(f.Value, f.Choices, f.Multiple)
 		}
-		cp.answers[ap.ID] = vals
+		cp.answers[ap.ID], cp.own[ap.ID] = vals, own
 	}
-	return vals
+	return vals, own
 }
 
 // askForm draws a question Pi or a module asks. The fields keep their text
 // in signals of their own; a choice and the Answer button follow the
 // answers as they change.
 func (a *App) askForm(cx *core.Scope, ap pocket.Approval, busy bool) []core.Node {
-	vals := a.askAnswers(ap)
+	vals, own := a.askAnswers(ap)
 	f := ap.Form
 	disabled := func() bool { return busy }
 	out := []core.Node{row(ui.Icon(lucide.MessageCircleQuestionMark, dockIcon, ui.ColorsOf(cx).Warn), strong(firstNonEmpty(f.Title, "Pi asks")))}
@@ -1037,24 +1060,29 @@ func (a *App) askForm(cx *core.Scope, ap pocket.Approval, busy bool) []core.Node
 		}
 		parts = append(parts, body(field.Label))
 		if len(field.Choices) > 0 {
-			other := vals[name]
-			if slices.ContainsFunc(field.Choices, func(ch pocket.AskChoice) bool { return choiceChosen(other, ch.Label, field.Multiple) }) {
-				other = ""
+			// The field holds the own answer, or the labels of the chosen
+			// choices: a choice replaces an own answer, and typing one
+			// replaces the choices, as in the web app.
+			other := ""
+			if own[name] {
+				other = vals[name]
 			}
 			sig := core.NewSignal(cx, other)
 			var choices []core.Node
 			for _, ch := range field.Choices {
-				chosen := follow(a, func() bool { return choiceChosen(vals[name], ch.Label, field.Multiple) })
+				chosen := follow(a, func() bool { return !own[name] && choiceChosen(vals[name], ch.Label, field.Multiple) })
 				choices = append(choices, a.choiceButton(cx, ch, chosen, busy, func() {
-					// A choice replaces the own answer, and the field shows it.
-					vals[name] = toggleChoice(vals[name], ch.Label, field.Multiple, field.Choices)
+					if own[name] {
+						vals[name], own[name] = "", false
+					}
+					vals[name] = toggleChoice(vals[name], ch.Label, field.Multiple)
 					sig.Set("")
 				}))
 			}
 			parts = append(parts, core.View{Style: core.Style{Gap: workspaceui.SpaceXS}, Children: choices})
 			if field.Other {
 				parts = append(parts, ui.Input{Label: "Other answer", Placeholder: firstNonEmpty(field.Placeholder, "Or type an answer"),
-					Disabled: disabled, Value: sig.Get, OnChange: func(v string) { sig.Set(v); vals[name] = v; a.changed() }})
+					Disabled: disabled, Value: sig.Get, OnChange: func(v string) { sig.Set(v); vals[name], own[name] = v, v != ""; a.changed() }})
 			}
 		} else {
 			sig := core.NewSignal(cx, vals[name])

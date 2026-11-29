@@ -467,8 +467,8 @@ failed send again stays in its dialog. An entry the view sent shortened (a
 call's arguments, a result's or a command's output) has **Show all**, which
 reads it in full (`GET /api/c/:id/entry/:id`) for the visit, without changing
 the stored rows, or says what failed with Try again. What it read shows
-whole, however long: the server shortens what the view sends, and Pocket
-cuts nothing more. While a run waits for its
+whole, however long; a preview over 20,000 bytes keeps its first and last
+10,000. While a run waits for its
 provider's usage limit, a banner says until when, with **Try now**
 (`POST /api/c/:id/limit/retry`); the server takes one try each 30 seconds,
 and a press it ignores says "Already trying".

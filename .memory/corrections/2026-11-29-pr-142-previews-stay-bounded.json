@@ -1,0 +1,7 @@
+{
+  "date": "2026-11-29",
+  "scope": "nsgo",
+  "correction": "The server does not bound every preview a code box shows (call arguments keep large nested values; a diff has its own 20,000-character limit), so codeBox must keep its clip for previews and show a text whole only when Show all read it in full.",
+  "evidence": "frostyard/pocket#142, cross-review (openai/gpt-6.2-sol) of head 508d363f031b1c9a5ff535c8acd2c95cea2c453c, finding 2",
+  "promoted_to": "cmd/pocket-nsgo/entry_actions_test.go TestEntryActsLongPreviewStaysBounded"
+}
