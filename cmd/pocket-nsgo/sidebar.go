@@ -162,24 +162,73 @@ func (a *App) rename(id int, name string) {
 	if name == "" {
 		return
 	}
-	if s := a.byID[id]; s != nil {
-		s.Title = name // shows at once; the next list confirms it
+	s := a.byID[id]
+	if s == nil {
+		return
 	}
+	old := s.Title
+	// Shows at once; the next list confirms it, and a failed write puts the
+	// old name back unless something newer replaced it (#150).
+	a.updateSession(id, func(s *pocket.Session) { s.Title = name })
 	a.request("Renaming the session", func(ctx context.Context, c *pocket.Client) error {
 		return c.UpdateSession(ctx, id, &name, nil)
-	}, nil)
+	}, func(err error) {
+		if err == nil {
+			return
+		}
+		a.updateSession(id, func(s *pocket.Session) {
+			if s.Title == name {
+				s.Title = old
+			}
+		})
+		a.toast("Not renamed: " + err.Error())
+	})
 }
 
 func (a *App) archive(id int, archived bool) {
-	if s := a.byID[id]; s != nil {
-		s.Archived = archived
+	s := a.byID[id]
+	if s == nil {
+		return
 	}
+	old := s.Archived
+	a.updateSession(id, func(s *pocket.Session) { s.Archived = archived })
 	if archived && id == a.current {
 		a.open(0)
 	}
-	a.request("Archiving the session", func(ctx context.Context, c *pocket.Client) error {
+	what := map[bool]string{true: "Archiving", false: "Restoring"}[archived] + " the session"
+	a.request(what, func(ctx context.Context, c *pocket.Client) error {
 		return c.UpdateSession(ctx, id, nil, &archived)
-	}, nil)
+	}, func(err error) {
+		if err == nil {
+			return
+		}
+		a.updateSession(id, func(s *pocket.Session) {
+			if s.Archived == archived {
+				s.Archived = old
+			}
+		})
+		a.toast(what + ": " + err.Error())
+	})
+}
+
+// updateSession changes session id in a new copy of the list, as a list
+// from the server would: the snapshot the derived views point into stays
+// as it was, and they are built again from the new one (#150).
+func (a *App) updateSession(id int, change func(*pocket.Session)) {
+	if a.byID[id] == nil {
+		return
+	}
+	a.invalidateDerived()
+	list := slices.Clone(a.sessions)
+	a.byID = make(map[int]*pocket.Session, len(list))
+	for i := range list {
+		if list[i].ID == id {
+			change(&list[i])
+		}
+		a.byID[list[i].ID] = &list[i]
+	}
+	a.sessions = list
+	a.changed()
 }
 
 // places are the window's places, in the sidebar's first section.

@@ -127,7 +127,9 @@ them rather than improvising, whichever agent you are. Start a new one from
   build still reads (`linkClicked`).
 - **Derived data.** Server events and request completions invalidate the Inbox,
   state and thread-match caches. A new direct mutation of their sources must
-  call `invalidateDerived`; `setSessions` and `markSeen` already do. Cache
+  call `invalidateDerived`; `setSessions` and `markSeen` already do. A local
+  change to one session goes through `updateSession` (a new copy of the list),
+  never a write into the server's snapshot, and a failed write puts it back. Cache
   pointers belong to the current source snapshots, never to a previous sign-in.
   The transcript's rows are built again only when the view's `Rev`, its entries
   or its order change: a live-only update refreshes each folded call's slot and
