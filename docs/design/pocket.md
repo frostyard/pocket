@@ -679,8 +679,8 @@ leave the shell less than 720 points of width.
   with `X-Pocket: 1`. The sign-in field masks the link. Public HTTP links
   require a clear-text credential warning and confirmation before any
   request; localhost and literal private or loopback addresses are exempt.
-  An invite that fails in transport names the host and the kind of
-  failure (from typed checks, never the error's text) or the status number,
+  A sign-in that fails (the invite or the check of its token) names the
+  host and the kind of failure (from typed checks, never the error's text) or the status number,
   never the link's code. Sign out deletes the token; a keyring that keeps it
   says so on the sign-in screen.
 - **Events:** one SSE connection per window
@@ -812,7 +812,8 @@ leave the shell less than 720 points of width.
     one): an ended sign-in that a job of an earlier era found changes
     nothing of the sign-in now, so a new code and its poll stay. Every job, of any era, hands a 401 to
     `TokenSource.Invalidate` by its own lease's generation, and only a 401
-    of the pair in memory drops the previews.
+    of the pair in memory drops the previews; a read answered 401 never
+    writes a preview.
   - **Cards** (`cmd/pocket-nsgo/merge.go`): each ready card whose `ref` parses
     and whose owner (`bketelsen`, `frostyard`) is ready (the App installed
     there, not suspended, with its permissions) gets a

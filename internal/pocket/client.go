@@ -100,7 +100,9 @@ func SignIn(ctx context.Context, link, name string) (server string, token string
 		if errors.Is(err, ErrSignedOut) {
 			return "", "", errors.New("the server did not accept this link: it may have been rotated")
 		}
-		return "", "", fmt.Errorf("reaching %s: %w", u.Host, err)
+		// The words of transportFailure only: the error's text can quote
+		// a Location header, and the server's message can quote the token.
+		return "", "", fmt.Errorf("reaching %s: %s", u.Host, transportFailure(err))
 	}
 	return server, token, nil
 }
@@ -148,15 +150,19 @@ func redeemInvite(ctx context.Context, joinURL, name string) (string, error) {
 	return "", fmt.Errorf("the server answered %d to the invite", resp.StatusCode)
 }
 
-// transportFailure says what kind of failure err of an HTTP request is,
+// transportFailure says what kind of failure err of a sign-in request is,
 // in words that never copy the request's URL or a text the server sent (a
-// Location header that does not parse is quoted in its error).
+// Location header that does not parse is quoted in its error, an
+// APIError carries the server's message).
 func transportFailure(err error) string {
+	var api *APIError
 	var dns *net.DNSError
 	var op *net.OpError
 	var cert *tls.CertificateVerificationError
 	var ue *url.Error
 	switch {
+	case errors.As(err, &api):
+		return fmt.Sprintf("the server answered %d", api.Status)
 	case errors.Is(err, context.Canceled):
 		return "the sign-in was cancelled"
 	case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ue) && ue.Timeout()):

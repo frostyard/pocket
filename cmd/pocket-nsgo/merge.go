@@ -500,8 +500,12 @@ func (a *App) ghPump() {
 				pv.reading--
 			}
 			// The token changed since (a 401 of this read is 1 cause): this
-			// read is the old one's, and its preview keeps nothing.
-			stale := epoch != a.gh.epoch[owner] || pv == nil
+			// read is the old one's, and its preview keeps nothing. A 401
+			// writes no preview either: its pair can be a replaced one,
+			// and a read of the pair now can have written the cache since.
+			var api *github.APIError
+			stale := epoch != a.gh.epoch[owner] || pv == nil ||
+				(errors.As(err, &api) && api.Status == 401)
 			if !stale {
 				pv.at = a.opts.Now()
 				if err != nil {
