@@ -7,17 +7,20 @@ Living document. Rationale: [ADR-0004](../adr/0004-build-a-native-client-of-pi-p
 [ADR-0008](../adr/0008-approve-and-merge-as-the-owner-from-the-desktop.md),
 [ADR-0009](../adr/0009-read-check-runs-only-with-a-token-that-can.md),
 [ADR-0010](../adr/0010-act-as-the-owner-through-a-github-app-user-token.md),
-[ADR-0011](../adr/0011-act-where-the-owner-can-bypass-only-on-rules-pocket-proves.md).
+[ADR-0011](../adr/0011-act-where-the-owner-can-bypass-only-on-rules-pocket-proves.md),
+[ADR-0012](../adr/0012-port-the-window-to-nsgo-on-the-shared-kit.md),
+[ADR-0013](../adr/0013-make-the-nsgo-client-the-only-client.md).
 Contracts: none of its own; Pocket speaks Pi Pocket's protocol (below).
-Built in: [roadmap](../plans/roadmap.md).
+Built in: [roadmap](../plans/roadmap.md), [the NSGo client](../plans/nsgo-port.md).
 
 ## Overview
 
 Pocket is a desktop client of a [Pi Pocket](https://github.com/TannerMidd/pi-pocket)
 server and its [pi-pocket-team](https://github.com/bketelsen/pi-pocket-team)
-modules: a native window on MyGo and frostui that talks to the server's own
-API and event stream. Its navigation is places, not sessions: what waits on
-the owner, what is in motion, the team, the shift board and the numbers.
+modules: a native window on NSGo and the workspaceui kit that talks to the
+server's own API and event stream. Its navigation is places, not sessions:
+what waits on the owner, what is in motion, the team, the shift board and the
+numbers.
 
 ```
 ┌ Places ───────────┬ Main ───────────────────────────────┬ Context ─────────┐
@@ -36,12 +39,51 @@ the owner, what is in motion, the team, the shift board and the numbers.
 ```
 
 ```
-cmd/pocket ── main: the window, keyring, notifications, badge
-internal/pocket ── HTTP client, event stream, view merging (goroutines) ─┐
-internal/app ── state (UI thread) + views (frostui / MyGo)  ◄── post(fn) ─┘
+cmd/pocket-nsgo ── the app, a module of its own (package main): App state on
+                   NSGo's engine goroutine + views (NSGo, workspaceui kit);
+                   keyring, notifications, badge, file dialogs, web view
+                                                        ▲ a.post(fn)
+internal/pocket ── HTTP client, event stream, view merging (goroutines)
 internal/config ── settings file; the token and the GitHub sign-in in the keyring
-internal/icons ── the icons Pocket draws itself
+internal/github ── GitHub reads, gates and Act for Approve + merge (no UI)
 ```
+
+### The NSGo client
+
+Pocket's only client is `cmd/pocket-nsgo`, a module of its own (package
+`main`, with `replace github.com/frostyard/pocket => ../..`) on NSGo and the
+workspaceui kit
+([ADR-0012](../adr/0012-port-the-window-to-nsgo-on-the-shared-kit.md),
+[ADR-0013](../adr/0013-make-the-nsgo-client-the-only-client.md),
+[plan](../plans/nsgo-port.md)). The root module holds the server's client
+(`internal/pocket`), the settings and credentials (`internal/config`) and
+GitHub (`internal/github`), and requires no UI.
+
+`App` is plain state on NSGo's engine goroutine, the UI thread: stream events,
+request completions and presses change its fields, and every change bumps one
+revision signal. A view derives a plain value from the state and builds again
+only when that value differs from the last (`derive`); a text field keeps its
+text in a signal the state holds, never in a region that builds again on each
+revision (`cmd/pocket-nsgo/react.go`). Work that waits on the network runs on a
+goroutine through `a.request`, which hands its result back with `a.post`.
+
+The window is the kit's `Shell` in the Frostyard themes: the navigation
+(places, team, pinned and recent sessions, a field that finds sessions, and at
+its foot the server, the link's state and Settings), the content under its bar,
+the right panel (Details) and a second panel (Activity). The panes' widths and
+whether Details is open are kept in the settings. The command palette (⌘K or
+⌘⇧P) lists every command with its key. The window opens at 1360×860 and is at
+least 760×480; on Linux and Windows a second launch hands over to the Pocket
+that runs (`POCKET_INSTANCE` names another instance, with its own process).
+
+The settings file and the keyring service (`config.AppID`,
+`org.frostyard.Pocket`, through NSGo's secure store with keytar's service and
+account) are those the old client used, so its sign-in carries over. The
+window tells the server when it shows and when it is hidden
+(`POST /api/visibility` with its tab): the server lets notifications through
+for the session a hidden window shows, and coming back marks the open session
+seen. The tests run headless on NSGo's `nsgotest` (`make test`); `make run`
+starts the app with NSGo's dev tool, and `make app` packages it.
 
 ## Design
 
@@ -68,20 +110,40 @@ internal/icons ── the icons Pocket draws itself
   In motion. Decisions stay together by thread, oldest thread first, with asks in the
   server's filing order and one thread heading. Reopened asks start a fresh
   draft and notify again. Each is answered on its card; J/K move, 1–6 answer a decision with
-  that option, ⌥Y / ⌥N allow or deny. The right pane shows the chosen item's
-  context: a thread's PRs, reports and events, or a session's last steps.
-  Events and answered words take at most two lines; hover shows the full text.
-  The right pane's Details heading has its own content row below the window's
-  title bar, so palette and native window controls cannot squeeze it.
+  that option, ⌥Y / ⌥N allow or deny. The right panel (Details) shows the
+  chosen item's context: a thread's PRs, reports and events (see the thread
+  pane below), or a session's last steps. Events and answered words take at
+  most two lines; hover shows the full text.
   Desk Markdown paths under `reports/`, `desk/`, `plans/` and `decisions/`
   open in a read-only native dialog from asks, reports and events. The file
-  route checks containment and size; the reader loads no images.
-- **In motion** (⌘2) — every thread under way, grouped by who moves it next
-  (agents at work, with the supervisor, in review, plans, watching, parked),
-  each with what its session does now from the server's peek feed, and runs
-  at work that no thread holds. Double-click opens the thread's bound session. The optional Desk `session`
+  route checks containment and size; the reader (NSGo's text view, with
+  Pocket's links) loads no images.
+- **In motion** (⌘2) — every thread under way, in one list read down: lanes
+  by who moves a thread next (waiting on you first, then found work, gone
+  quiet, agents at work, with the supervisor, in review, plans, watching,
+  parked), then the runs at work that no thread holds, then the threads closed
+  this week, folded at the list's end. A row keeps its parts in columns: its
+  state (a spinner while its session works, else its lane's dot), its id, its
+  title and marks (new, check due, its PRs) over what its session does now
+  from the server's peek feed, its agents and when it last moved. The title
+  says how many things are in motion and how many wait on you, over the
+  Desk's counts; a filter keeps the rows whose id, title, repository, agent,
+  PR or step has every word typed (/ focuses it), and a lane's chip keeps that
+  lane alone. J and K choose a thread, Return or a double-click opens its
+  bound session (a plan's thread opens its plan). Running now and the Desk's
+  other lists follow the list (`cmd/pocket-nsgo/motion_page.go`). The optional Desk `session`
   field is authoritative, even when that session is missing locally; only older
   modules without the field use the title-and-agent fallback.
+  Warnings above the groups say what the Desk's last GitHub read could not
+  give: a failed read, the parts it cut short ("GitHub read incomplete: …"),
+  and the PR links no read gave facts for in more than 30 minutes ("Unread:
+  T12 (frostyard/x#5, 6 h), …", 10 at most, then how many more).
+  Threads the Desk knows only by address (seeded and found threads, with no
+  session) are resolved as the web page resolves them: after a Desk read,
+  `POST /api/x/desk/resolve/:conversation` once for each supervisor that holds
+  such open threads, and again only when that set of threads changes, so a
+  thread that cannot be resolved costs one request, not a loop. The Desk is
+  read again when one resolved.
   Running now reads the server task board every five seconds while this place is
   open. It shows task labels, subagent names, start times and server-reported
   stalls, with Stop for supported task kinds; scheduled messages link to their
@@ -90,9 +152,13 @@ internal/icons ── the icons Pocket draws itself
   discard (a change to an approved one shows old and new), and the roster.
   Each agent's page has a task card, its sessions, its lessons (forget,
   edit, add one of the owner's), places and profile. Hovering an agent, in
-  the sidebar or by its avatar anywhere, says its role, model, home and
-  repositories. A read of the lessons that fails stays an error on the Team
-  page and on an agent's page, with Try again; the lessons read before it stay
+  the sidebar or by its (round) avatar anywhere, says its role, model, home and
+  repositories. The Team page, and the supervisor's own page, lead to the
+  supervisor's session; while that session is archived they say so
+  (`<name>'s session "<title>" is archived.`), as In motion does too, and
+  opening it asks first ("Open archived session"). With no supervisor session
+  bound, nothing opens and a dialog says why. A read of the lessons that
+  fails stays an error on the Team page and on an agent's page, with Try again; the lessons read before it stay
   under the error, and a redraw does not read them again.
 - **Shift board** (⌘4) — the night-shift goal board: limits, rows by state,
   Pick / Unpick, Launch picks, and a supervisor choice when several are live.
@@ -102,15 +168,29 @@ internal/icons ── the icons Pocket draws itself
   linked to a thread or marked failed. Forms retain the revision they opened
   on. Conflicts refresh the same board; a failed supervisor read restores the
   displayed board's choice. An uncertain retry retains its operation key.
-  A waiting row may carry `held: { reason, at }` when the Desk's opt-in meter
-  hold holds its launch; Pocket ignores the field for now.
+  A waiting row whose launch the Desk's opt-in meter hold holds
+  (`held: { reason, at }`) says "held: <reason> · since HH:MM". Row details
+  also show the times the pick bound its start and end ("starts 22:00 · ends
+  06:30") and each start attempt: its number and time, how it ended (in
+  flight while it has not), its thread, the minutes it had left and its
+  error.
 - **Numbers** (⌘5) — the Desk's dashboard: completion, closures, cycle time,
   workload, PRs, cost and tokens, closures by day, by repository. The 7/30/90-day
   range and GitHub owner/repository choices filter the snapshot. Delivery and PR
   tiles and repository rows open their records; thread buttons lead to In motion.
   Unattributed records have their own action. Every drill-down keeps the shown
   snapshot's scope, and an older response cannot replace a newer filter selection.
-  Coverage limits and metric definitions explain what the totals omit.
+  Opening a thread from Numbers leaves a closed right panel closed.
+  The sources' warnings sit above the numbers (collection not started, usage
+  unavailable, "Partial: …" while GitHub ref reads are pending or the Desk
+  threads read is partial). A **Coverage and definitions** fold says what the
+  totals omit: the collection (its state, recovery boundary, first day to
+  pick, start), its progress (GitHub refs pending and overdue, usage sessions
+  pending, ledgers unreadable), each source's freshness (Desk threads, GitHub,
+  Usage), which threads the numbers count, what the time to solve excludes
+  (unresolved now, invalid durations, undated by reason) and what the usage
+  counts and skips (sessions counted, read, gone, excluded and unattributed;
+  skipped entries; compaction residuals).
   The daily closure chart has an integer count axis; hover or keyboard focus
   shows the day's date and count beneath it, including zero-closure days.
   A Subscriptions card sits above the rest when the dashboard has the optional
@@ -129,18 +209,27 @@ internal/icons ── the icons Pocket draws itself
   redraw does not read the wiki again. Two reads of a page can overlap, and
   only the newest one changes the pane.
 - **Artifacts** (⌘7) — every session's artifacts, newest first: an SVG drawn
-  natively, an HTML or Markdown page in a web view signed in as the owner
-  (the `pocket_auth` cookie for the server's host and its `/a/` pages
+  natively, an HTML or Markdown page in NSGo's web view (`core.WebView`)
+  signed in as the owner (the `pocket_auth` cookie, set through NSGo's cookie
+  API, HttpOnly and SameSite=Lax, for the server's host and its `/a/` pages
   alone), or in the browser where the system has no web view. The system
   browser uses its own sign-in; Pocket does not sign it in. The web view
   loads only the server's `/a/` pages, which the server sandboxes, and
   `about:blank`: any other page of the server would load signed in as the
-  owner. A page that lands elsewhere all the same (a reload or a move in the
-  history, which the navigation hook does not see) is blanked, and gets no
-  cookie. Another web link a person clicks opens in the browser; a script's
-  own navigation opens nothing, though MyGo on Linux counts a script's link
-  click as a person's. Signing out, or signing in to another server, deletes
-  the cookie and blanks the view.
+  owner. The view's access lets its pages go to the server's host and to
+  `about:` pages alone, so the platform refuses a navigation to another site
+  as it starts. A page of the server outside `/a/`, or one that lands there
+  all the same (a reload or a move in the history, which the navigation hook
+  does not see), is blanked, and gets no cookie. A link script runs in each
+  page before its own scripts: a person's own click (a trusted event) on a
+  link to anything but an `/a/` page goes to the app, tagged with a token the
+  page's scripts cannot read, and opens in the browser; a script's own
+  navigation or `anchor.click()` opens nothing, a form submitted to another
+  site opens nothing, and a window opens in the browser only for a person's
+  gesture. On Linux, frames from other sites are refused; on macOS and
+  Windows the token's bridge is not checked against a hostile page. Signing
+  out, or signing in to another server, deletes the cookie and blanks the
+  view.
   The version menu follows the latest by default, or pins an older version per
   artifact; SVG caches, web previews and browser links all use that selection.
   An SVG body that fails to read or parse shows its error in the preview with
@@ -152,57 +241,28 @@ internal/icons ── the icons Pocket draws itself
   and follow-up messages need the web app's session iframe. The native preview
   does not expose those APIs or broaden its `/a/` cookie to provide that bridge.
 - **Terminal** (⌘8) — shells on the server, as the owner, through
-  pi-pocket-team's terminal module, drawn by Ghostty's emulator (MyGo's
-  terminal plugin): tabs of the shells (four at most, the module's cap), a new
-  one in the server's home or, from a session's details or ⌘⇧T, in that
-  session's folder. While a terminal has the focus, the window's Ctrl keys
-  that shells use (Ctrl N, P, L, B, Q, Alt Y, N) go to the shell; on macOS
-  they are ⌘ keys and never reach it. What a shell prints is the server's, so
-  it may not write the desktop's clipboard (OSC 52) or read it, and only the
-  web and mail links it prints open with the system; a shell that exits shows
-  its code, and one that goes or stops taking keys says it is disconnected.
-- **Arrakis** (⌘9) — the team as one drawn scene, a desert under an eclipse,
-  that fits the pane at any size and never scrolls. The eclipse's disc counts
-  what the Inbox counts, and its ring is every open Desk thread by who moves
-  it next (the owner, the supervisor, agents, review, watching), or without a
-  Desk the sessions that move; a click on it opens the Inbox. Each named
-  agent is a figure on the dunes, the supervisor under the eclipse: a
-  glowglobe and a spice harvester beside it while a run is at work (small
-  lights for its subagents), a thumper while it calls for the owner (a call
-  to allow, a question, a Desk ask), embers for a failed run, water for a
-  finished run not yet read. Under
-  the name a line says the most pressing thing, from the same peek feed as In
-  motion. A click chooses a figure, whose asks and sessions the right pane
-  lists; a double click goes where it presses most (the Inbox at its ask, or
-  its session); J/K walk the figures. Sessions of no named agent stand small
-  on the far ridge while something about them moves, seven at most, and
-  stand in for the team on a server without one. What changes between two
-  views of the scene plays as an event (`internal/app/arrakis_action.go`): a
-  carryall sets a harvester down when a run begins, after an ornithopter
-  brings the task from the supervisor (for a session another session
-  started) or from the eclipse; the harvester strikes spice at each step of
-  the peek feed; the carryall lifts it in a blow of spice when the run
-  ends, and the worm takes it when the run fails; a new call flies to the
-  eclipse, which rings when the Inbox's count rises. Events are found only
-  between views that both showed the place, so the desert never replays
-  what it missed. A worm passes while runs are at work (an agent named
-  Sheeana rides it while she works), a storm with lightning stands on the
-  horizon while failed runs are unread, and a heighliner hangs in the sky
-  for each PR ready to merge, three at most. **Vision** in the place's bar
-  shows a made-up order going around those states instead of the team
-  (`internal/app/arrakis_vision.go`), to see the desert move; it leads
-  nowhere and reads nothing. The sky follows the device's clock, or stays
-  day, dusk or night. An
-  agent named after a person of the books wears that person's title and
-  faction (`internal/app/arrakis_cast.go`). It is a view of what the window
-  already knows ([ADR-0005](../adr/0005-organize-the-window-around-what-needs-the-owner.md)):
-  it adds no route and asks the server for nothing
-  ([ADR-0004](../adr/0004-build-a-native-client-of-pi-pockets-own-api.md)).
-  The view builds an immutable scene and a `Draw` paints it from the frame
-  clock (`internal/app/arrakis_scene.go`): 30 frames a second on a GPU, 8
-  where the window draws on the CPU, none while the desktop asks for less
-  motion or the place is out of sight. Dune and its people belong to the
-  estate of Frank Herbert; this is an unofficial fan work.
+  pi-pocket-team's terminal module, each in Ghostty's emulator (NSGo's
+  `base/terminal` over libghostty-vt, drawn by `ui/terminal`'s view;
+  `cmd/pocket-nsgo/terminals.go`): tabs of the shells (four at most, the
+  module's cap), a new one in the server's home or, from a session's details
+  or ⌘⇧T, in that session's folder. While a terminal has the focus, the
+  window's Ctrl keys that shells use (Ctrl N, P, L, F, J, Q, 1–8, Ctrl Shift
+  A, D and T) and Alt Y and N go to the shell (`shellKeys`); on macOS they are
+  ⌘ keys and never reach it. The terminal's font size keys (⌘= or ⌘+, ⌘- and
+  ⌘0) step the window's zoom instead of its font. What a shell prints is the
+  server's. The view leaves the clipboard off, so a shell may neither write
+  the desktop's clipboard (OSC 52) nor read it; copy and paste are the
+  person's own keys. Its output passes a filter before the emulator: the
+  operating system commands that draw the screen pass (titles 0, 1 and 2,
+  colors 4, 10, 11, 12 and their resets, hyperlinks 8, the pointer's shape 22,
+  prompt marks 133), and the rest are dropped, so no directory (7, which
+  would have a click open a printed path as the desktop's file), clipboard
+  (52, 5522) or notification (9, 777) sequence reaches the desktop. Only the
+  web and mail links a shell prints open, with the system. Ctrl (⌘ on macOS)
+  with the wheel scrolls, as NSGo's terminal takes the wheel; after an input
+  method composes, the font size keys rest until the terminal takes the focus
+  again. A shell that exits shows its code, and one that goes or stops taking
+  keys says it is disconnected.
 - **Sessions** — pinned sessions and recent ones that no other session
   started; delegations nest under the session that started them. ⌘P finds
   any session. A pin belongs to the account signed in: another server or
@@ -225,21 +285,30 @@ look as the baseline for fresh row marks throughout the visit. Its folds show
 other authors' PRs, queued issues and completed plans (read on demand); the
 thread pane shows resolved and withdrawn asks with their reasons. Ready PRs
 sort L4, L3, L2, L1/L2, L1, then unknown, oldest label first within a level.
+The issue queue's fold lists each queued issue with its owner (or "no owner",
+or how many agents own it), the signal that queued it, who queued it and when,
+"not started" while no thread holds it, its parts merged, and "unverified"
+while the last read could not prove it; a read that is not complete says so
+in a banner, and the signals that do not count are listed under "Not counted"
+(ref, signal, actor, time).
 
 The thread pane shows read-only review verdicts (kind, outcome, whether the
 verdict is current or why it is not, reviewer, PR and head) and a watch's
 machine condition and assessment. Pocket cannot set a condition because the
 owner's `POST /api/x/desk/threads/:id/watch` route only accepts `checkOn` and
-`check`.
+`check`. It also shows the thread's queued wake-ups ("Queued wake-ups (not
+sent yet)"), its issues, with those still open after the merge as warnings,
+and what the Desk's GitHub read says of it, with the read's time: a failed or
+incomplete read, the refs GitHub lacks, and its PR links unread for more than
+30 minutes.
 
 The Inbox, session states, status counts and thread-to-session matches share a
 cache between data changes. Stream events, request completions, session lists
 and seen marks invalidate it; current-view revisions and replaced snapshots
 also change its key. The next 30-day unread expiry invalidates it even without
 a server event. Session titles are normalized once per snapshot, and each
-thread match is retained until the sources change. The 500-session/100-thread
-Inbox benchmarks in `internal/app/derived_test.go` measure rendering and the
-derived-data work separately.
+thread match is retained until the sources change
+(`cmd/pocket-nsgo/derived.go`).
 
 ### Desk plans
 
@@ -249,6 +318,19 @@ the server's progress steps, Markdown sections, task graph, comments, consults
 and findings. Each option/criterion cell is blank, yes, partly or no; saving
 marks keeps the unsent answer. Answer drafts belong to the ask ID and generation,
 so reopening a decision never reuses an older answer or marks.
+
+The page also shows what the Desk sends of a plan's life: its approval
+("Approved revision abc1234 (graph v2) by Brian · HH:MM"), a scope change in
+force ("Under revision (<who>): <why> · stopped: <tasks>"), an ask's earlier
+answers ("Earlier: …", oldest first), and the steps' times. **Changes since
+the last approval** folds each changed section with its line diff (added lines
+in the up color, removed in danger, cut at 200 lines). The **whole-plan check**
+names its failed rounds against its budget ("Whole-plan check (1 of 3 failed
+rounds)") and lists each round, oldest first: passed or failed, its reviewer,
+the tasks that failed. Each task lists its attempts: the thread (which opens),
+how it ended, its PRs with the merged head, and the reason and evidence of a
+no-change end. Consults show their ask, state, age, and their finding or how
+they ended (timeout, stopped, plan).
 
 The owner can approve the displayed revision and graph, request changes with
 an optional section comment, add or dismiss comments, stop consults, reopen
@@ -287,55 +369,122 @@ session menu and palette also offer Fork (from the latest finished reply),
 Export (complete Markdown through the native save dialog), and New context
 (with confirmation; the transcript stays in history). Pending operations keep
 their source session, and a late fork never moves the user away from a
-different session.
+different session. The menu also holds Compact, Plan mode, **Instructions for
+Pi…** and **Keep working until…** (below), Pin, Rename and Archive.
 
-Replies stream in as Markdown (`ui/markdown.Stream`, word-paced, faded in).
-Desk ids (T13, T13a) in a reply, a message or a report link once the text is a
-stored row: an open ask opens in the Inbox, any other id opens its thread in In
-motion (one read when the thread is outside the Desk's window; an unknown id
-shows the server's error there). A link in Pocket's Markdown is followed after
-the frame that saw the click, because leaving the session clears the transcript
-that frame still builds. Code, links and
-URLs stay as they are, and so do the stored, sent and searched text; the live
-stream shows plain text until the reply is a stored row.
+Extensions' slash commands (the hello's `extensionCommands`, such as
+pi-pocket-team's `/team-shift`) run as the server runs them, by their id
+(`POST /api/c/:id/extension-commands` with the arguments and a request id),
+as the web app does; they never reach Pi as a message. A failure puts the
+text back in the composer. A prompt template of the same name keeps the name.
+
+The owner of the server answers **project trust** for the open session's
+folder (`GET`/`POST /api/c/:id/trust`), read when a session opens, its folder
+changes or the link connects again. While the project's skills in
+`.agents/skills`, or its `.pi/settings.json`, wait for a decision nobody made,
+a warning banner above the composer asks, as the web app's trust bar does,
+naming a few skills ("deploy, review, and 3 more"). **Don't trust** answers at
+once; **Trust** and **Trust the parent folder** (when the server names one)
+ask for confirmation first, saying that Pi's CLI goes by the same decision,
+where trust also loads the project's settings, extensions and packages. A
+toast says what the answer did. The banner's close button puts the question
+off for that folder until Pocket starts again.
+
+**Instructions for Pi…** edits the session's instructions, which Pi gets with
+every message there (`POST /api/c/:id/instructions`; at most 8,000 characters,
+counted in UTF-16 units as the server counts them; empty clears them). **Keep
+working until…** sets a goal: a check command (at most 2,000 characters) that
+Pi keeps working until it passes, checked after each answer
+(`POST /api/c/:id/goal`); it needs the server's `pocket-goals` extension. The
+right panel's Goal group shows the command, where it stands (working, "Check
+2 of 5 failed; Pi keeps working.", met or stopped), the last four lines of a
+failed check's output, and Clear goal and Change…. Both take what steering
+takes; a failure keeps the dialog and its text, and an answer after the person
+went elsewhere changes nothing they see.
+
+Replies stream in as Markdown in NSGo's text view (`ui.TextView` with
+streaming Markdown, each character faded in over 300 ms). Desk ids (T13, T13a)
+in a reply, a message or a report link once the text is a stored row: an open
+ask opens in the Inbox, any other id opens its thread in In motion (one read
+when the thread is outside the Desk's window; an unknown id shows the server's
+error there). A link in Pocket's Markdown is followed after the frame that saw
+the click, because leaving the session clears the transcript that frame still
+builds. Code, links and URLs stay as they are, and so do the stored, sent and
+searched text; the live stream shows the reply's own Markdown, without Desk
+links, until the reply is a stored row.
 A streaming reply changes no stored row, so it does not build the transcript
 again: the rows are built once per conversation revision, and a live update
 refreshes what they hold of the live state in place (each folded call's slot
 and approval, and the row for the run at work); the search text cached over
-the rows stays. Thoughts fold to one line. Tool calls fold into one line per
-run of calls, which opens to each call, which opens to its output or diff; a
-run at work, or one waiting for the owner, opens by itself. A parked call (slot
-status `waiting` or `sleeping`, Pi Pocket v0.30) shows as running, as in the web
-app. Messages machines write (subagent answers, `[desk]` and `[shift]` notes)
-fold to their first line. A turn note (entry kind `turnNote`: a note that an
+the rows stays. The rows shown stay in place as earlier rows load above them.
+Thoughts fold to one line. Tool calls fold into one line per
+run of calls, which opens to each call, which opens to its output or diff
+(NSGo's `ui/diff`, unified); a run at work, or one waiting for the owner, opens
+by itself. A parked call (slot status `waiting` or `sleeping`, Pi Pocket v0.30)
+shows as running, as in the web app. A `team_memory` call is named by its
+action, as pi-pocket-team's web page names it ("save agent lesson", "change
+agent lesson", "forget agent lesson", "list agent lessons"), with its agent,
+lesson id and text, and a run of them is titled "proposed agent lesson" or
+"checked agent lessons". Messages machines write (subagent answers, `[desk]`
+and `[shift]` notes) fold to their first line. A turn note (entry kind `turnNote`: a note that an
 extension adds for the model after a person's message) shows as a collapsed row
 "Note for Pi from <source>:" that opens to the note; like every row, it ends a
 run of tool calls.
 A message the owner sent shows what it carried under its words: a paperclip
 pill per file the server records with the message, in the file's base name with
-its path in the tooltip, and a count of the pictures it stored. That list also
-holds files an older server named in the message's text, each file once, and a
-message that carried only attachments draws those with no empty text block.
+its path in the tooltip, and the pictures it stored as thumbnails, read
+(`GET /api/c/:id/image/:entry/:i`) and decoded off the UI thread once per
+visit, at most 16 million pixels; a thumbnail pressed shows larger. That list
+also holds files an older server named in the message's text, each file once,
+and a message that carried only attachments draws those with no empty text
+block.
+
+A message to Pi has a menu: **Edit and send again…** opens its words, and a
+choice of the hello's models by provider, and sends the result in a new
+session that forks just before the message (`POST /api/c/:id/resend`);
+**Send again** sends it as it is the same way. The last words of each of Pi's
+finished replies (not one that stopped to call tools) carry **Fork from here**,
+a new session with everything up to that reply (`fork` with `entryId`). These
+take what steering takes, in a session (not a subagent's conversation or
+PiP's); a second press waits for the first, the new session opens, and a
+failed send again stays in its dialog. An entry the view sent shortened (a
+call's arguments, a result's or a command's output) has **Show all**, which
+reads it in full (`GET /api/c/:id/entry/:id`) for the visit, without changing
+the stored rows, or says what failed with Try again. While a run waits for its
+provider's usage limit, a banner says until when, with **Try now**
+(`POST /api/c/:id/limit/retry`); the server takes one try each 30 seconds,
+and a press it ignores says "Already trying".
 Approvals and questions dock above the composer, and scroll past half the
 pane's height. The dock gives way to the queue dock and to the composer when
 they are taller together than the pane, so a long question never pushes the
 composer, or its own Answer button, out of the window.
 
 Above the composer, under the queue, a session's subagents show in a bar, as
-the web app's subagents bar shows them (`internal/app/subagents_pin.go`, from
+the web app's subagents bar shows them (`cmd/pocket-nsgo/subagents_pin.go`, from
 the view's `subagents`). It shows while one works or has a report on its way to
 Pi, and after they end until it is put away; a put-away bar comes back when one
 of its subagents does something newer. Folded, it is 1 line: a dot per
 subagent, how many are in each state and what the newest working one does (its
 peek: the window follows the peeks of the open session's working subagents).
 Unfolded, it has a row each, with its state, time, model, request and Stop; a
-click opens that subagent. A subagent's own view shows "Back to main session"
-with the parent's title (the view's `conversation.parent`), which opens the
+click opens that subagent. A failed subagent whose failure nobody dealt with
+has **Dismiss** for whoever may steer: it stays failed, no longer needs
+anyone, and says "· dismissed" (`POST /api/c/:id/dismiss` with the failure's
+time, so a newer failure is not dismissed, and a toast says so). A
+subagent's own view shows "Back to main session" with the parent's title (the view's `conversation.parent`), which opens the
 parent. Both follow the view, so they change live as subagents start and end.
+
+The right panel (Details) holds, for an open session, its identity, its
+facts, the shift goal, the Goal group, Usage, Changes and files, the browser
+watch, Background tasks, schedules and subagents. Usage shows spend beside the
+session's budget, speed, cache, and meters of the context used and of the
+budget; the server's owner sets, edits or clears the budget there in dollars
+(more than 0, at most 1,000,000; `POST /api/spend` for the session).
 
 The inspector opens Changes and files in a native sheet. Changes show the
 repository, added/removed counts and files edited in this session; selecting a
-change loads frostui’s `DiffView`. Files has a filtered path list and an explicit
+change loads its diff in NSGo's `ui/diff` view, and pressing the chosen file
+again does not read it again. Files has a filtered path list and an explicit
 path field, with read-only text, image and folder previews. The server’s truncated
 previews are labeled. Downloads use a native save dialog, preserve the bytes and
 fail above 64 MB; image responses are limited to 25 MB and raster previews to 16 million pixels.
@@ -380,7 +529,7 @@ a message has already reached Pi.
 
 The composer: Enter sends, Shift Enter breaks the line, ⌘Enter steers a run
 that is working, Up brings the last message back, Esc stops the run, `/`
-completes commands, templates and skills, `@agent task` starts a linked
+completes commands, extensions' commands, templates and skills, `@agent task` starts a linked
 session as that agent. A task being created keeps its command as a pending
 state of the source session: a failure, or a sign-out that drops the answer,
 puts the whole `@agent task` text back ahead of what the person typed
@@ -389,14 +538,16 @@ the task starts while the person still looks at the same session, view and
 place where they sent it, Pocket opens the new session; the agent page counts
 as that place, even though the task links to another session. Otherwise Pocket
 names the new session in a toast
-and stays where the person went. The right pane: model and thinking, folder, branch,
-spend, speed, cache, context used, subagents. Its identity menu
-reads the team's binding, chooses an agent or clears it, and can pin an
+and stays where the person went. In the right panel, the session's identity
+menu reads the team's binding, chooses an agent or clears it, and can pin an
 identity inferred from the folder with “Keep this identity”. A Shift section
-shows the objective, stop condition, state, round count and deadline when a
-night-shift goal exists. Both read on session entry and reconnect, and on
-their matching module events; late answers for a session left are discarded.
-Shift controls remain `/team-shift status`, `stop` and `resume` in the composer.
+shows, when a night-shift goal exists, its objective, its standing, the stop
+condition, state, round count, until and start (the server's labels, else
+Pocket's from the exact times), why its start waits, its worker and check, why
+it stopped, and its status card, folded. Both read on session entry and
+reconnect, and on their matching module events; late answers for a session
+left are discarded. Shift controls remain `/team-shift status`, `stop` and
+`resume` in the composer, which run as extension commands.
 
 The session inspector opens a background-task reader with bounded output (the
 latest 20,000 characters), task status and Stop. It refreshes every three seconds
@@ -411,7 +562,7 @@ model chip in the composer shows a dot and their count (“2 in background”),
 as the web app's status line does; a click opens the same reader. The count is
 the session list's `background` field, which the server counts (running and
 starting tasks) and pushes in a new session list on the event stream when it
-changes, so the pill makes no request of its own (`internal/app/background.go`).
+changes, so the pill makes no request of its own (`cmd/pocket-nsgo/background.go`).
 
 Scheduled messages arrive through the session stream. The inspector creates them
 from a time-and-message phrase, defaulting to the device's IANA timezone when
@@ -422,39 +573,89 @@ a rejected edit keeps its draft and a conflict explains how to reopen the latest
 schedule. Calendar repeats set their own next time, so that field is read-only.
 Mutation controls are hidden for viewers.
 
-The session inspector can watch the agent's browser read-only. Watching is
-explicit, uses authenticated GETs for its state and JPEG frames, and stops when
-the session changes, the watch is closed or Pocket signs out. Long polls wait
-up to 25 seconds for a newer frame; idle closed pages are checked every five
-seconds. It never opens a browser page or sends input. Missing browser support
-shows its server error without hiding the session.
+The session inspector can watch the agent's browser, on servers with the
+pocket-browser extension. Watching is explicit, uses authenticated GETs for its
+state and JPEG frames, and stops when the session changes, the watch is closed
+(Stop watching) or Pocket signs out. Each frame read waits on the server for a
+frame newer than the last. Missing browser support shows its server error
+without hiding the session.
 
-Browser watch waits one second between frames (at most one frame per second),
-reading the page state before each frame. A closed browser is checked every
-five seconds. A failed read pauses until Try again; JPEG decoding runs off the
-UI thread and rejects frames larger than 16 million pixels.
+Browser watch waits one second between frames (at most one frame per second,
+four a second for 2 seconds after an input event), reading the page state
+before each frame. A closed browser is checked every five seconds, and opens
+again at its last address only on a press, never by itself. A failed read
+pauses until Try again; JPEG decoding runs off the UI thread and rejects
+frames larger than 16 million pixels.
+
+The watch is read-only until someone who may steer takes control, as the web
+app's browser panel does (`cmd/pocket-nsgo/browser_drive.go`). **Take control**
+asks the first time in a session under a sign-in ("Take control of Pi's
+browser?": Pi may be using the page too). While they hold it, a press on the
+frame clicks the page at that point in the page's CSS pixels (a double click
+counts as one with its count), the wheel scrolls it, and keys and typed text
+go to the page while the frame has the keyboard focus, never to the window's
+shortcuts: every key that types no text, Control's (Command's on macOS) and,
+elsewhere, Alt's with a character; text, input methods included, goes through
+an invisible field, and the paste key pastes this device's clipboard there.
+Events go one request at a time (`POST /api/c/:id/browser/input`), with moves
+and scrolls that pile up merged. A bar above the frame has Back, Forward,
+Reload (Stop loading while a page loads), the page's size (Desktop 1280×800,
+Tablet 820×1180, Phone 390×844) and an address bar
+(`browser/navigate`, `back`, `forward`, `reload`, `stop`, `viewport`, `open`).
+**Release control**, or leaving the session, ends it and drops what waits to
+go. A **Console and servers** fold under the watch reads, when it opens and on
+request, the page's console (200 lines at most, with Clear) and, for the
+owner alone, the web servers running on the server's machine, each with Open
+(`GET browser/console`, `browser/servers`).
 
 
 ### Notifications and settings
 
-Every notification passes `deliver` (`internal/app/notify.go`): the kinds the
+Every notification passes `deliver` (`cmd/pocket-nsgo/notify.go`) before
+NSGo shows it: the kinds the
 owner chose, do not disturb (now, snoozed, quiet hours; calls to allow may
 come through), and bursts gathered into one. A burst belongs to the sign-in that
 started it: when its window ends the settings and the clock are read again, so a
 kind turned off or do not disturb begun in the meantime holds it. Sign-out drops
 it, and a click never opens another sign-in's session. Approval notification
-tags expire after a day and clear on sign-out. The Settings dialog
-(`internal/app/settings.go`, ⌘,) holds those choices, the theme, the zoom,
-the server's facts and GitHub (the App sign-in, the preflight and Batches of
-Approve + merge). The status bar shows do not disturb while it holds.
+tags expire after a day and clear on sign-out. While do not disturb holds, the
+navigation's foot says so ("Quiet until …", with how many it held); a press
+turns it off, or opens the settings of quiet hours.
+
+The Settings dialog (`cmd/pocket-nsgo/settings.go`, ⌘,) is the kit's settings
+view, with a search, in categories: **Notifications** (those choices and a
+test notification), **Appearance** (the theme, this device only, and the
+zoom), **Server**, **Spend**, **GitHub** (the App sign-in, the preflight and
+Batches of Approve + merge) and **About** (Pocket's version, the settings
+folder, the platform). The palette's **Server Settings…** and **Spend…** open
+their categories.
+
+- **Server** (`cmd/pocket-nsgo/server_settings.go`) shows the server's facts
+  and Sign out, then the server's own settings (`POST /api/settings`, one
+  field at a time): **Approvals need someone else** (a guest cannot allow a
+  call their own message led to), the **Default model** of new sessions,
+  **Wait for a limit** (the hours a run waits for a provider's limit),
+  **Compact PiP's context** (the tokens above which PiP compacts itself once
+  idle) and, which the server tells the owner alone, **Subagent models**. The
+  owner changes them; each control shows the server's value, which the
+  server's next hello changes, and a failure stays under the setting until it
+  changes again. Everyone else reads them.
+- **Spend** (`cmd/pocket-nsgo/spend.go`) is what Pi spent (`GET /api/spend`),
+  as the web app's Spend sheet shows it: for the owner, the server's total;
+  then each person and each session, with a meter against its limit (or
+  against the largest spend of its group without one), warning from 80% and
+  danger at the limit. A session's name opens it. The owner sets and clears
+  the limits in place (`POST /api/spend`), of sessions and of people who are
+  not owners; a refused limit keeps its field. Everyone else sees themselves
+  and their own sessions. Past a limit, Pi takes no new messages there.
 
 The zoom scales the whole window, text, icons and spacing together, as a
-browser zooms a page (MyGo's `Context.SetZoom`, drawn sharp at every level):
-50% to 300% in a browser's steps, saved as `zoom` in the settings (none for
-100%). ⌘= (or ⌘+), ⌘- and ⌘0 step it, and a terminal's own zoom (the wheel
-with Ctrl held, ⌘ on macOS, and its font size keys) steps the window's zoom
-rather than its font. The window keeps its size, so a larger zoom gives the
-panes less room.
+browser zooms a page: the window's content is drawn under a transform scale
+(`cmd/pocket-nsgo/root.go`), 50% to 300% in a browser's steps, saved as
+`zoom` in the settings (none for 100%). ⌘= (or ⌘+), ⌘- and ⌘0 step it, and so
+do a terminal's font size keys. The window keeps its size, so a larger zoom
+gives the panes less room; the zoom shown steps down while the window would
+leave the shell less than 720 points of width.
 
 ### The protocol
 
@@ -486,11 +687,14 @@ panes less room.
   a chunk sent again lands once, and a chunk the module refuses, or that does
   not land in 30 s, ends the connection; Resize posts the size the view fits. Closing
   it stops polling, and the module ends the shell 60 s later; End ends it at
-  once. The emulator's library (libghostty-vt) is packaged by `mygo build`, and
-  downloaded once into the user's cache under `go run` and `go test`; it needs
-  macOS 13 (`mygo.json`). On attachment, the first poll is rendered in a
-  temporary emulator that discards replies. Its screen and scrollback snapshot
-  reaches the live emulator; subsequent polls pass through unchanged. Historical
+  once. NSGo loads the emulator's library (libghostty-vt) from beside the
+  executable, where `nsgo build` (`make app`, `make install`) and `nsgo dev`
+  (`make run`) put it, else writes the build NSGo embeds once into the user's
+  cache; a test that needs it skips where it does not load. On attachment
+  (`TermConn.Replay`, `cmd/pocket-nsgo/terminal_replay.go`), the first poll is
+  rendered in a temporary emulator that discards replies. Its first mirrored
+  frame (scrollback, screen, cursor and modes) reaches the live emulator;
+  later polls reach it as they come, through the OSC filter (Terminal, above). Historical
   queries therefore cannot write into the shell ([ADR-0007](../adr/0007-render-terminal-history-before-attaching.md)).
   A replay-render failure ends the attachment. A thread's session is matched
   by title. A session's agent comes from its folder: an agent's home, or a
@@ -586,7 +790,7 @@ panes less room.
     ("another Pocket holds the GitHub sign-in"). It goes with the process,
     and no button releases it. At exit Pocket waits at most 35 seconds for
     a refresh or a keyring write.
-  - **Cards** (`internal/app/merge.go`): each ready card whose `ref` parses
+  - **Cards** (`cmd/pocket-nsgo/merge.go`): each ready card whose `ref` parses
     and whose owner (`bketelsen`, `frostyard`) is ready (the App installed
     there, not suspended, with its permissions) gets a
     preview, read on entering the Inbox, after each Desk read and when a
@@ -645,7 +849,7 @@ panes less room.
     lock and **Check again**) and the receipt is posted. GitHub work runs on
     `githubDo`, whose result reaches the window whatever the server sign-in
     is then.
-  - **Journal** (`internal/app/merge_journal.go`): `operations.json` in
+  - **Journal** (`cmd/pocket-nsgo/merge_journal.go`): `operations.json` in
     the config folder (mode 0600, no token) keeps each attempt: its origin
     (server, user, thread), its intent, its last step and result, and its
     Desk receipt. Each write goes to `operations.json.tmp`, is synced and
@@ -703,8 +907,17 @@ panes less room.
     permission or reason) keeps its failed repositories without a button;
     and Batches. Without a keyring (or with `POCKET_NO_KEYRING`) it says
     "Approve + merge needs the desktop keyring" and no card gets a button.
+- **Pi Pocket v0.30's owner routes** (`internal/pocket/owner.go`):
+  `extension-commands`, `trust`,
+  `instructions`, `goal`, `resend`, `fork` with `entryId`, `entry/:id`,
+  `image/:entry/:i`, `limit/retry` and `dismiss` under `/api/c/:id/`; `/api/spend`,
+  `/api/settings` and `/api/x/desk/resolve/:conversation`. The server decides
+  who may call each; Pocket offers trust, budgets, spend limits and the
+  server's settings to the owner alone, and the session's other controls to
+  whoever may steer.
 - **Threads:** the client's goroutines never touch UI state; they post
-  functions to the window (`Window.Update`).
+  functions to NSGo's engine goroutine (`a.post`, over the scope's `Post`),
+  which tells the views once the function has run.
 
 
 ## Operational notes
@@ -721,18 +934,20 @@ panes less room.
 - Reading the Desk can take long: it sweeps GitHub first when nothing swept
   for 5 minutes. Pocket gives it 3 minutes and keeps the last Desk on screen
   when a read fails.
-- macOS shows notifications only from a packaged app (`make app`,
-  `make dev`).
-- On Linux, `make install` installs the build of `make app` for the user: the
-  executable with libghostty-vt beside it in `~/.local/lib/pocket`, a link in
-  `~/.local/bin`, and a desktop entry and hicolor icons named
-  `org.frostyard.Pocket`, the app ID `cmd/pocket` gives the windows, so that
-  the desktop groups a window with its launcher.
+- macOS shows notifications only from the app run in its bundle, as
+  `make app` packages it.
+- On Linux, `make install` installs NSGo's package for this machine for the
+  user: the executable `Pocket` with `libghostty-vt.so` beside it in
+  `~/.local/lib/pocket`, a link in `~/.local/bin`, and a desktop entry and a
+  hicolor icon named `org.frostyard.Pocket`, the app ID that
+  `cmd/pocket-nsgo/nsgo.yaml`'s `id` gives the windows (`StartupWMClass`), so
+  that the desktop groups a window with its launcher.
 - The live terminal test needs the demo server started with
   `POCKET_DEMO_MODULES=<a pi-pocket-team checkout>`, which drops the
   terminal module into its data folder and turns it on.
-- The live tests (`make live`) drive the app against real Pi Pocket servers
-  with a scripted model that costs nothing. In a Pi Pocket checkout (after
+- The live tests (`make live`) drive the app in a real Linux window, under
+  Xvfb, against real Pi Pocket servers with a scripted model that costs
+  nothing, and keep their pictures in `cmd/pocket-nsgo/build/live`. In a Pi Pocket checkout (after
   `npm ci`), `node test/serve.ts 8899 127.0.0.2` serves a copy and prints an
   owner link; copy this repository's `scripts/pocket-demo.ts` to its `test/`
   and run `node test/pocket-demo.ts 8898 127.0.0.3` for the demo server (a
@@ -755,6 +970,6 @@ Desk list, so older closures and their reports remain readable in the inspector.
 
 ## References
 
-- Rationale: [ADR-0004](../adr/0004-build-a-native-client-of-pi-pockets-own-api.md), [ADR-0005](../adr/0005-organize-the-window-around-what-needs-the-owner.md), [ADR-0006](../adr/0006-filter-notifications-in-the-client.md), [ADR-0007](../adr/0007-render-terminal-history-before-attaching.md), [ADR-0008](../adr/0008-approve-and-merge-as-the-owner-from-the-desktop.md), [ADR-0009](../adr/0009-read-check-runs-only-with-a-token-that-can.md), [ADR-0010](../adr/0010-act-as-the-owner-through-a-github-app-user-token.md), [ADR-0011](../adr/0011-act-where-the-owner-can-bypass-only-on-rules-pocket-proves.md)
+- Rationale: [ADR-0004](../adr/0004-build-a-native-client-of-pi-pockets-own-api.md), [ADR-0005](../adr/0005-organize-the-window-around-what-needs-the-owner.md), [ADR-0006](../adr/0006-filter-notifications-in-the-client.md), [ADR-0007](../adr/0007-render-terminal-history-before-attaching.md), [ADR-0008](../adr/0008-approve-and-merge-as-the-owner-from-the-desktop.md), [ADR-0009](../adr/0009-read-check-runs-only-with-a-token-that-can.md), [ADR-0010](../adr/0010-act-as-the-owner-through-a-github-app-user-token.md), [ADR-0011](../adr/0011-act-where-the-owner-can-bypass-only-on-rules-pocket-proves.md), [ADR-0012](../adr/0012-port-the-window-to-nsgo-on-the-shared-kit.md), [ADR-0013](../adr/0013-make-the-nsgo-client-the-only-client.md)
 - Repository structure: [agent-ready repository](agent-ready-repository.md)
-- Built in: [roadmap](../plans/roadmap.md)
+- Built in: [roadmap](../plans/roadmap.md), [the NSGo client](../plans/nsgo-port.md)

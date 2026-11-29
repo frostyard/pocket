@@ -63,7 +63,9 @@ server that surpasses its web app at a desk. Phases 1 to 4 shipped on
 - Arrakis: the team as one drawn desert scene, in place of the web app's
   Arrakis extension ([design](../design/pocket.md#places); implemented
   2026-11-13). Harvesters, carryalls, ornithopters, the storm and a Vision
-  of a made-up order followed the same day.
+  of a made-up order followed the same day. Removed with the MyGo client,
+  at the owner's word (2026-11-28,
+  [ADR-0013](../adr/0013-make-the-nsgo-client-the-only-client.md)).
 - Approve + merge as the owner on the Inbox's ready cards: protocol and
   recorded GitHub answers decided 2026-11-14
   ([ADR-0008](../adr/0008-approve-and-merge-as-the-owner-from-the-desktop.md),
@@ -84,6 +86,14 @@ server that surpasses its web app at a desk. Phases 1 to 4 shipped on
 - **Done when:** the owner uses Pocket for a full working day without opening
   the web app.
 
+## Phase 6 — The NSGo client
+
+- The window on NSGo and frostui's `workspaceui` kit, then what the server
+  offers that Pocket lacks, then one client: [the NSGo client](nsgo-port.md).
+- **Done when:** that plan's phases are done. The NSGo client is Pocket's
+  only window since 2026-11-28
+  ([ADR-0013](../adr/0013-make-the-nsgo-client-the-only-client.md)).
+
 ## Later / ideas
 
 - A first release: `.svu.yml`, `make bump`, a signed and notarized Mac build,
@@ -97,3 +107,4 @@ server that surpasses its web app at a desk. Phases 1 to 4 shipped on
 ## References
 
 - Implements: [design: Pocket](../design/pocket.md)
+- Continued in: [the NSGo client](nsgo-port.md)

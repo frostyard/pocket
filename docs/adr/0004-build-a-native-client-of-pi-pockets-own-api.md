@@ -1,6 +1,6 @@
 # 0004 — Build a native client of Pi Pocket's own API
 
-- **Status:** Accepted
+- **Status:** Accepted; its choice of MyGo and frostui superseded by [0013](0013-make-the-nsgo-client-the-only-client.md)
 - **Date:** 2026-11-12
 
 ## Context

@@ -17,21 +17,20 @@ Agents succeed when the repository answers their questions before they ask:
 - **Mandatory cross-linking.** ADRs link the designs they shape; designs link their ADRs, specs, and roadmap phase; specs link back. A doc without its links is defined as incomplete, so the graph stays navigable from any entry point.
 - **Live conventions only.** AGENTS.md's code-conventions section describes the code *as it is* — rules graduate in when the enforcing code lands. Agents following stale rules produce broken work; this structure makes stale rules a category error.
 - **Skills over improvisation.** Multi-step procedures that repeat become `.agents/skills/<name>/SKILL.md` files with a frontmatter description agents can select on. Explaining a procedure twice means it should become a skill.
-- **A verify gate protects the repository.** `make verify` checks the Go module (tidy, vet, gofmt, the pinned lint, MyGo's build-lifetime vet, every test) and the canonical surfaces, documentation index, risk paths, corrections inbox and vendored copies. The risk-path list gives every path a level, and the caller labels pull requests with it; the corrections inbox turns blocking reviews into guards.
+- **A verify gate protects the repository.** `make verify` checks the Go module (tidy, vet, gofmt, the pinned lint and every test, of both modules) and the canonical surfaces, documentation index, risk paths, corrections inbox and vendored copies. The risk-path list gives every path a level, and the caller labels pull requests with it; the corrections inbox turns blocking reviews into guards.
 
 **Layout.** Pocket's own parts are:
 
 | Path | What it is |
 | --- | --- |
-| `cmd/pocket/` | The program: the window, keyring, notifications, badge |
 | `internal/pocket/` | The client of a Pi Pocket server: API, event stream, view merging |
-| `internal/app/` | The window's state and views, and their tests |
+| `cmd/pocket-nsgo/` | The app: a module of its own on NSGo and the workspaceui kit, its state, views, tests and kept pictures |
 | `internal/config/` | The settings file and the credentials |
-| `internal/icons/` | The icons Pocket draws itself |
-| `resources/` | The app icon that `mygo build` packages |
+| `resources/` | The app icon that `nsgo build` packages |
 | `scripts/pocket-demo.ts` | The scripted demo server of the live tests |
-| `mygo.json` | The app's name, identifier, icon and version for `mygo build` |
-| `go.mod`, `go.sum` | The module: MyGo, frostui and the `mygo` tool |
+| `cmd/pocket-nsgo/nsgo.yaml` | The app's name, identifier, icon, version and targets for `nsgo build` |
+| `go.mod`, `go.sum` | The root module: the server's client, settings and GitHub, with no UI |
+| `cmd/pocket-nsgo/go.mod`, `go.sum` | The app's module: NSGo, the workspaceui kit and the `nsgo` tool |
 | `.golangci.yml` | The lint configuration |
 | `.gitignore` | Local build output (`build/`) |
 
@@ -69,7 +68,7 @@ The parts that the template brings are:
 
 ## Operational notes
 
-Locally, `mise install` provisions Go from go.mod's `go` line, plus the pinned golangci-lint and Node.js. CI uses `actions/setup-go` for Go and mise for golangci-lint and Node.js. `make verify` needs Go, golangci-lint, Node.js 22 or later, `make`, and Pango and cairo for MyGo's Tester; the template gate itself uses no package manager, `package.json`, install step or third-party dependency. Symlinks require Linux or macOS, or `core.symlinks=true` on Windows. GitHub's web renderer shows a symlink as its target path; this is cosmetic only.
+Locally, `mise install` provisions Go from go.mod's `go` line, plus the pinned golangci-lint and Node.js. CI uses `actions/setup-go` for Go and mise for golangci-lint and Node.js. `make verify` needs Go, golangci-lint, Node.js 22 or later and `make` (the app's tests run headless with no system libraries); the template gate itself uses no package manager, `package.json`, install step or third-party dependency. Symlinks require Linux or macOS, or `core.symlinks=true` on Windows. GitHub's web renderer shows a symlink as its target path; this is cosmetic only.
 
 The verify gate checks canonical surfaces, the documentation index, risk paths, the corrections inbox and vendored copies. A pull request that touches `.github/risk-paths.json` gets 1 level label, and `risk:high` at L1 or L2; core takes the level from the matched globs, `default_level` and the org floors, and it never lowers a level label that the pull request already has. Blocking reviews become targeted tests or `AGENTS.md` rules with a corrections record file.
 

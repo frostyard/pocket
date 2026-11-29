@@ -1,1 +1,5 @@
 build/
+# The NSGo client: what go build and nsgo leave in its folder
+/cmd/pocket-nsgo/pocket-nsgo
+/cmd/pocket-nsgo/pocket-nsgo.exe
+/cmd/pocket-nsgo/.nsgo/

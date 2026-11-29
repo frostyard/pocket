@@ -1,0 +1,11 @@
+name: Pocket
+id: org.frostyard.Pocket
+version: 0.1.0
+icon:
+  png: ../../resources/icon.png
+dev:
+  target: native
+build:
+  targets: [linux_x64, linux_arm64, windows_x64, macos_arm64, macos_x64]
+windows:
+  publisher: frostyard

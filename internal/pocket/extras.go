@@ -67,12 +67,26 @@ func (c *Client) TeamMemory(ctx context.Context) (*Memory, error) {
 // LessonAct approves, discards, edits (text) or forgets one of agent's
 // lessons.
 func (c *Client) LessonAct(ctx context.Context, agent string, l *Lesson, action, text string) error {
+	return c.LessonActExpected(ctx, agent, l, action, text, nil)
+}
+
+// LessonActExpected is LessonAct with what the owner saw of the lesson:
+// the memory route takes `expected` on every action (team.ts). An edit or
+// a forget sends expected when it is not nil; an approve or a discard
+// sends expected, or l.Expected() when it is nil.
+func (c *Client) LessonActExpected(ctx context.Context, agent string, l *Lesson, action, text string, expected map[string]any) error {
 	body := map[string]any{"action": action}
 	if action == "edit" {
 		body["text"] = text
 	}
-	if action == "approve" || action == "discard" {
-		body["expected"] = l.Expected()
+	switch {
+	case action == "approve" || action == "discard":
+		if expected == nil {
+			expected = l.Expected()
+		}
+		body["expected"] = expected
+	case expected != nil:
+		body["expected"] = expected
 	}
 	return c.Post(ctx, "/api/x/team/memory/"+url.PathEscape(agent)+"/"+url.PathEscape(l.ID), body, nil)
 }

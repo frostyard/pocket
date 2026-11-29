@@ -48,11 +48,43 @@ type ServerInfo struct {
 	Build         string `json:"build"`
 	Now           Millis `json:"now"`
 	PiP           bool   `json:"pip"`
-	DefaultModel  *struct {
-		Provider string `json:"provider"`
-		ModelID  string `json:"modelId"`
+	// DefaultModel is the model and thinking level new sessions start
+	// with; nil for the last one picked.
+	DefaultModel *struct {
+		Provider      string `json:"provider"`
+		ModelID       string `json:"modelId"`
+		ThinkingLevel string `json:"thinkingLevel,omitempty"`
 	} `json:"defaultModel"`
 	ExtensionCommands []ExtensionCommand `json:"extensionCommands"`
+	// ApprovalRule is who may allow a call: "anyone", or "others" (a
+	// guest cannot allow a call their own message led to).
+	ApprovalRule string `json:"approvalRule,omitempty"`
+	// LimitWaitHours is the most hours a run waits for a provider's limit
+	// to clear; 0: it does not wait.
+	LimitWaitHours float64 `json:"limitWaitHours,omitempty"`
+	// PipCompactAt is the tokens of context above which PiP compacts
+	// itself once idle; 0: only as sessions do.
+	PipCompactAt float64 `json:"pipCompactAt,omitempty"`
+	// UI is the browser modules this person's tabs load, each with the
+	// tools its module installs: kept as the server sent it.
+	UI json.RawMessage `json:"ui,omitempty"`
+	// Chat says the server has people chat and typing indicators;
+	// RefreshModels that this person may reload the model catalogs;
+	// DeviceCache that a browser may keep sessions on the device.
+	Chat          bool `json:"chat,omitempty"`
+	RefreshModels bool `json:"refreshModels,omitempty"`
+	DeviceCache   bool `json:"deviceCache,omitempty"`
+	// Supervised says a supervisor restarts the server; StartedAt is when
+	// it started.
+	Supervised bool   `json:"supervised,omitempty"`
+	StartedAt  Millis `json:"startedAt,omitempty"`
+	// ScheduleRepeatMinutes is the shortest repeat of a schedule.
+	ScheduleRepeatMinutes int `json:"scheduleRepeatMinutes,omitempty"`
+	// Reactions are the reactions people may give.
+	Reactions []string `json:"reactions,omitempty"`
+	// SubagentModels are the models Pi may start subagents on (the
+	// owner's only).
+	SubagentModels []string `json:"subagentModels,omitempty"`
 }
 
 // ExtensionCommand is a slash command a module adds.
@@ -163,6 +195,9 @@ type Block struct {
 	ID       string         `json:"id,omitempty"`
 	Name     string         `json:"name,omitempty"`
 	Args     map[string]any `json:"args,omitempty"`
+	// Clipped names the arguments of a call the view sent shortened, with
+	// each one's whole length; the entry read in full has them whole.
+	Clipped map[string]int `json:"clipped,omitempty"`
 	// From, in a live delta, is how many characters of the kept block
 	// this one's text goes on from.
 	From *int `json:"from,omitempty"`
@@ -191,11 +226,13 @@ type Entry struct {
 	Name       string          `json:"name,omitempty"`
 	IsError    bool            `json:"isError,omitempty"`
 	Details    json.RawMessage `json:"details,omitempty"`
-	Clipped    int             `json:"clipped,omitempty"`
-	Summary    string          `json:"summary,omitempty"`
-	Title      string          `json:"title,omitempty"`
-	File       string          `json:"file,omitempty"`
-	EntryKind  string          `json:"entryKind,omitempty"`
+	// Clipped is a tool result's whole length when the view sent its text
+	// shortened.
+	Clipped   int    `json:"clipped,omitempty"`
+	Summary   string `json:"summary,omitempty"`
+	Title     string `json:"title,omitempty"`
+	File      string `json:"file,omitempty"`
+	EntryKind string `json:"entryKind,omitempty"`
 	// Source is the extension that wrote a turn note.
 	Source string `json:"source,omitempty"`
 	// Shell and command entries.
@@ -204,6 +241,9 @@ type Entry struct {
 	Output  string `json:"output,omitempty"`
 	Code    *int   `json:"code,omitempty"`
 	Status  string `json:"status,omitempty"`
+	// Truncated is a shell or command entry's whole output length when
+	// the view sent its output shortened.
+	Truncated int `json:"truncated,omitempty"`
 }
 
 // ToolSlot is a tool call at work in the live run.
@@ -311,6 +351,29 @@ type Agent struct {
 	Reasoning     bool     `json:"reasoning"`
 	Images        bool     `json:"images"`
 	Levels        []string `json:"levels"`
+	// Instructions are the session's instructions for Pi; empty for none.
+	Instructions string `json:"instructions,omitempty"`
+}
+
+// Goal is what Pi keeps working toward in a session: a check command
+// that has to pass. Status is working, met or gave-up; Tries counts the
+// checks made, at most Max.
+type Goal struct {
+	Command string     `json:"command"`
+	By      string     `json:"by"`
+	Status  string     `json:"status"`
+	Tries   int        `json:"tries"`
+	Max     int        `json:"max"`
+	Last    *GoalCheck `json:"last,omitempty"`
+}
+
+// GoalCheck is a goal's last check: whether it passed, its exit code,
+// when, and the end of its output.
+type GoalCheck struct {
+	Passed bool   `json:"passed"`
+	Code   int    `json:"code"`
+	At     Millis `json:"at"`
+	Tail   string `json:"tail"`
 }
 
 // Stats are a session's numbers.
@@ -426,10 +489,50 @@ type ViewUpdate struct {
 	Decisions *map[string]Decision `json:"decisions"`
 	Plan      *Plan                `json:"plan"`
 	Inbox     *[]QueueRow          `json:"inbox"`
+	// Artifacts are the session's artifacts, and ArtifactsEnded when each
+	// ended, by id (room.ts).
+	Artifacts      *[]ViewArtifact    `json:"artifacts"`
+	ArtifactsEnded *map[string]Millis `json:"artifactsEnded"`
 	// Sent when they change, null a real value: a nil RawMessage keeps
 	// the last value.
 	Branch json.RawMessage `json:"branch"`
 	Goal   json.RawMessage `json:"goal"`
+	// Watch is the session's PR watch (a PRWatch), or null.
+	Watch json.RawMessage `json:"watch"`
+	// SubagentsHeld is why subagents' reports wait (a spend limit), or
+	// null when none do.
+	SubagentsHeld json.RawMessage `json:"subagentsHeld"`
+}
+
+// ViewArtifact is an artifact of the session as its view sends it.
+type ViewArtifact struct {
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	Type     string `json:"type"` // html, markdown, svg
+	Group    string `json:"group,omitempty"`
+	Kind     string `json:"kind,omitempty"`
+	Versions []struct {
+		Version   int    `json:"version"`
+		Size      int    `json:"size"`
+		CreatedAt Millis `json:"createdAt"`
+	} `json:"versions"`
+}
+
+// PRWatch is a session's watch of its pull request, as its bar shows it.
+// Status is watching, merged, closed, gave-up, failed or expired; Checks
+// pending, passed, failed, none, or empty before a look.
+type PRWatch struct {
+	Number    int    `json:"number"`
+	URL       string `json:"url"`
+	Title     string `json:"title"`
+	Status    string `json:"status"`
+	Checks    string `json:"checks"`
+	Sent      int    `json:"sent"`
+	Max       int    `json:"max"`
+	Note      string `json:"note"`
+	Errors    int    `json:"errors"`
+	By        string `json:"by"`
+	Unchecked bool   `json:"unchecked,omitempty"`
 }
 
 // Notification is what the server would push to the person
