@@ -3,11 +3,14 @@ package main
 import (
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/frostyard/frostui/workspaceui"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 	"github.com/nsgo-dev/nsgo/ui"
+
+	"github.com/frostyard/pocket/internal/pocket"
 )
 
 // motionRoutes answers a test's requests with its own function.
@@ -230,5 +233,29 @@ func TestMotionKeysChooseAndOpen(t *testing.T) {
 	app.Key("enter")
 	if a.current != 3 {
 		t.Fatalf("Return opened session %d, want 3", a.current)
+	}
+}
+
+// TestMotionRowsStayWhileOneThreadMoves opens an agent's card on one row
+// of In motion, then a step of another thread's session arrives: that
+// row says the step, and the card on the first row stays open, as the
+// list keeps its rows when only what they say changes.
+func TestMotionRowsStayWhileOneThreadMoves(t *testing.T) {
+	app, a, do := derivedStart(t, teamFixture)
+	a.link.client.HTTP = &http.Client{Transport: motionRoutes(func(r *http.Request) (*http.Response, error) {
+		return withStatus(r, http.StatusServiceUnavailable, `{"error":"offline"}`), nil
+	})}
+	app.Press("id:place-motion")
+	app.Find("id:thread-T1460")
+	app.Hover("id:thread-T1455 >> id:avatar-duncan")
+	app.Advance(2 * time.Second)
+	app.Find(`text:"frostyard/nsl"`)
+	do(func() {
+		a.handle(pocket.Event{Name: "peek", Data: []byte(`{"conversationId":3,"lines":[{"kind":"text","text":"go vet ./desk/..."}]}`)})
+		a.changed() // as a.post does after each event of the stream
+	})
+	app.Find("id:thread-T1460 >> text:go vet ./desk/...")
+	if !app.Exists(`text:"frostyard/nsl"`) {
+		t.Fatal("the agent's card closed when another thread moved")
 	}
 }

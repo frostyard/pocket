@@ -64,7 +64,12 @@ request completions and presses change its fields, and every change bumps one
 revision signal. A view derives a plain value from the state and builds again
 only when that value differs from the last (`derive`); a text field keeps its
 text in a signal the state holds, never in a region that builds again on each
-revision (`cmd/pocket-nsgo/react.go`). Work that waits on the network runs on a
+revision (`cmd/pocket-nsgo/react.go`). A long list derives only its shape,
+which rows in which order, and each row derives its own value: an event about
+one row (a peek of one busy session, the stream's most frequent event) draws
+that row alone, and the rows' open menus and hover cards stay. A page that
+several regions read computes its data once for a change, in a memo they
+share (`drawn`); a hover card builds its content when it opens. Work that waits on the network runs on a
 goroutine through `a.request`, which hands its result back with `a.post`.
 
 The window is the kit's `Shell` in the Frostyard themes: the navigation

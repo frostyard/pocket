@@ -223,7 +223,14 @@ func (a *App) agentAvatar(cx *core.Scope, id string, size core.Points) core.Node
 	name := a.agentName(id)
 	return ui.HoverCard{TestID: "agent-card-" + id, Placement: core.PlaceBottom,
 		Trigger:  ui.Avatar{Name: name, Size: size, Label: name, TestID: "avatar-" + id},
-		Children: []core.Node{a.agentCard(cx, id)}}
+		Children: []core.Node{a.agentCardLater(id)}}
+}
+
+// agentCardLater is agentCard, built only when its hover card opens: an
+// avatar shows in many rows, and a card built with each would follow every
+// change of the state while closed.
+func (a *App) agentCardLater(id string) core.Node {
+	return live(func(cx *core.Scope) core.Node { return a.agentCard(cx, id) })
 }
 
 // agentCard is what hovering an agent shows: agentHint, its first line
@@ -384,7 +391,7 @@ func (a *App) rosterCard(cx *core.Scope, e rosterEntry) core.Node {
 			return core.Style{Background: kit.Panel(), BorderColor: colors.Border(), Hover: &core.Style{Background: colors.Hover()}, FocusVisible: ui.FocusRing(cx, -2)}
 		},
 		Children: []core.Node{row(who...), row(facts...)}}
-	return ui.HoverCard{TestID: "roster-card-" + id, Trigger: card, Children: []core.Node{a.agentCard(cx, id)}}
+	return ui.HoverCard{TestID: "roster-card-" + id, Trigger: card, Children: []core.Node{a.agentCardLater(id)}}
 }
 
 // lessonByID is an agent's lesson as last read, or nil.

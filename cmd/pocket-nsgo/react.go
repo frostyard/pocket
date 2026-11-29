@@ -93,7 +93,13 @@ func (a *App) on(fn func()) func() {
 // (reflect.DeepEqual), so what it built keeps its state across unrelated
 // changes. fn must not change the App's state.
 func derive[T any](a *App, cx *core.Scope, fn func() T, draw func(cx *core.Scope, v T) core.Node) core.Node {
-	m := core.NewMemoFunc(cx, func() T { a.revision(); return fn() }, func(x, y T) bool { return reflect.DeepEqual(x, y) })
+	return drawn(cx, func() T { a.revision(); return fn() }, draw)
+}
+
+// drawn is derive over what fn reads, not every change: fn reads a memo
+// the caller shares, such as a page's data computed once for a change.
+func drawn[T any](cx *core.Scope, fn func() T, draw func(cx *core.Scope, v T) core.Node) core.Node {
+	m := core.NewMemoFunc(cx, fn, func(x, y T) bool { return reflect.DeepEqual(x, y) })
 	return core.Dynamic(func(cx *core.Scope) core.Node { return draw(cx, m.Get()) })
 }
 

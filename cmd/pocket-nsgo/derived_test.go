@@ -173,3 +173,31 @@ func TestDerivedCurrentViewWinsOverList(t *testing.T) {
 		}
 	})
 }
+
+// benchmarkPeeks measures the window taking a step of a busy session's
+// peek, the stream's most frequent event, while place shows, at its
+// largest. Headless, nsgotest checks each commit with a full layout of
+// every view, which the app does not pay: compare runs of it, and read no
+// absolute time from it.
+func benchmarkPeeks(b *testing.B, place string) {
+	app, a, do := derivedStart(b, derivedLargeInbox)
+	a.link.client.HTTP = &http.Client{Transport: motionRoutes(func(r *http.Request) (*http.Response, error) {
+		return withStatus(r, http.StatusServiceUnavailable, `{"error":"offline"}`), nil
+	})}
+	do(func() { a.goPlace(place); a.changed() })
+	b.ReportAllocs()
+	b.ResetTimer()
+	i := 0
+	for b.Loop() {
+		ev := pocket.Event{Name: "peek", Data: fmt.Appendf(nil, `{"conversationId":%d,"lines":[{"kind":"text","text":"step %d"}]}`, 1+10*(i%50), i)}
+		i++
+		app.Post(func() { a.handle(ev); a.changed() })
+		app.Settle()
+	}
+}
+
+// BenchmarkMotionPeek500Sessions100Threads is a peek while In motion shows.
+func BenchmarkMotionPeek500Sessions100Threads(b *testing.B) { benchmarkPeeks(b, "x:motion") }
+
+// BenchmarkInboxPeek500Sessions100Threads is a peek while the Inbox shows.
+func BenchmarkInboxPeek500Sessions100Threads(b *testing.B) { benchmarkPeeks(b, "x:inbox") }
