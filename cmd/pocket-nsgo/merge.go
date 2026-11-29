@@ -39,7 +39,7 @@ type GitHubAuth interface {
 	Adopt(tok github.AppToken, gen int) error
 	SaveAgain() error
 	DeleteAgain() error
-	Invalidate(tokenGen int)
+	Invalidate(tokenGen int) bool
 	Forget() error
 	Status() github.AppStatus
 	Legacy() (bool, error)
@@ -294,6 +294,9 @@ func (a *App) checkOwners(done func()) {
 		// A check that started before a Sign out, or a new sign-in, says
 		// nothing of the sign-in there is now: only its own busy flag goes.
 		if signInGen != a.gh.signInGen {
+			// Its lease can be the next sign-in's pair: a 401 still
+			// marks that generation spent.
+			a.refused(err, gen)
 			if a.gh.checkJob == job {
 				a.gh.checkBusy = false
 			}
@@ -536,17 +539,17 @@ func (a *App) ghPump() {
 // during its read.
 const staleRead = "the GitHub sign-in changed since the read: close and open again"
 
-// refused marks the pair of that job's generation spent on a 401: an older
-// generation changes nothing, and the next lease refreshes.
+// refused marks the pair of that job's generation spent on a 401, and the
+// next lease refreshes. Only a 401 of the pair in memory drops the
+// previews: an older generation changes nothing (ADR-0010).
 func (a *App) refused(err error, tokenGen int) bool {
 	var api *github.APIError
 	if !errors.As(err, &api) || api.Status != 401 {
 		return false
 	}
-	if auth := a.opts.GitHubAuth; auth != nil {
-		auth.Invalidate(tokenGen)
+	if auth := a.opts.GitHubAuth; auth != nil && auth.Invalidate(tokenGen) {
+		a.dropPreviewsAll()
 	}
-	a.dropPreviewsAll()
 	return true
 }
 
@@ -1953,6 +1956,11 @@ func (a *App) githubPreflight() {
 		// says nothing of the sign-in there is now: only its own busy flags
 		// go.
 		if signInGen != a.gh.signInGen {
+			// Its lease can be the next sign-in's pair: a 401 still
+			// marks that generation spent.
+			if !a.refused(err, got.gen) {
+				a.refusedRows(got)
+			}
 			if a.gh.preflightJob == job {
 				a.gh.preflightBusy = false
 				for _, owner := range githubOwners {

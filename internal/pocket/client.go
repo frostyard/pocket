@@ -14,8 +14,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -87,7 +87,8 @@ func SignIn(ctx context.Context, link, name string) (server string, token string
 	case u.Query().Get("token") != "":
 		token = u.Query().Get("token")
 	case strings.HasPrefix(u.Path, "/join/"):
-		token, err = redeemInvite(ctx, server+u.Path, name)
+		// The escaped path: the decoded one need not parse again.
+		token, err = redeemInvite(ctx, server+u.EscapedPath(), name)
 		if err != nil {
 			return "", "", err
 		}
@@ -119,7 +120,8 @@ func redeemInvite(ctx context.Context, joinURL, name string) (string, error) {
 	form := url.Values{"name": {name}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, joinURL, strings.NewReader(form.Encode()))
 	if err != nil {
-		return "", err
+		// Its text quotes the link, and the link holds the code.
+		return "", errors.New("the invite link is not valid")
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := hc.Do(req)
@@ -142,7 +144,8 @@ func redeemInvite(ctx context.Context, joinURL, name string) (string, error) {
 	if resp.StatusCode == http.StatusGone || resp.StatusCode == http.StatusNotFound {
 		return "", errors.New("this invite has expired or was already used")
 	}
-	return "", fmt.Errorf("the server answered %s to the invite", resp.Status)
+	// The number only: the reason phrase is the server's text.
+	return "", fmt.Errorf("the server answered %d to the invite", resp.StatusCode)
 }
 
 // transportFailure says what kind of failure err of an HTTP request is,
@@ -165,12 +168,16 @@ func transportFailure(err error) string {
 	case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF):
 		return "the server closed the connection (EOF)"
 	case errors.As(err, &op):
-		why := op.Op
-		var sys *os.SyscallError
-		if errors.As(op.Err, &sys) {
-			why += ": " + sys.Err.Error()
+		why := "the connection failed"
+		if op.Op == "dial" || op.Op == "read" || op.Op == "write" {
+			why += " (" + op.Op
+			var errno syscall.Errno
+			if errors.As(op.Err, &errno) {
+				why += ": " + errno.Error()
+			}
+			why += ")"
 		}
-		return "the connection failed (" + why + ")"
+		return why
 	}
 	return "the request failed"
 }

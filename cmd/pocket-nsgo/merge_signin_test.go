@@ -1233,3 +1233,74 @@ func TestOldJob401InvalidatesItsLease(t *testing.T) {
 		t.Fatalf("the 401 on lease %d invalidated %v", taken, invalid)
 	}
 }
+
+// TestOld401KeepsTheNewDialog: a 401 on a pair that is no longer the 1 in
+// memory changes nothing: the dialog of the sign-in now stays ready
+// (ADR-0010).
+func TestOld401KeepsTheNewDialog(t *testing.T) {
+	a, loop, gh, auth := signedInApp(t, "frostyard/core#1")
+	a.openMergeDialog(a.desk.view.Ready, false)
+	loop.RunUntil(t, func() bool { return a.gh.inflight == 0 && len(a.gh.queue) == 0 })
+	if _, on := a.confirmLabel(a.gh.dialog); !on {
+		t.Fatalf("the dialog is not ready: %q", a.gh.dialog.items[0].readErr)
+	}
+	taken, _ := gh.leases()
+	auth.mu.Lock()
+	auth.currentFrom = taken
+	auth.mu.Unlock()
+	a.jobErr(&github.APIError{Status: http.StatusUnauthorized, Message: "Bad credentials"}, taken-1, a.gh.signInEra-1)
+	item := a.gh.dialog.items[0]
+	if label, on := a.confirmLabel(a.gh.dialog); !on || item.prev == nil {
+		t.Fatalf("an old pair's 401 changed the dialog: %q on=%t, error=%q", label, on, item.readErr)
+	}
+	if got := auth.invalidated(); !slices.Contains(got, taken-1) {
+		t.Errorf("the old generation was not given to the source: %v", got)
+	}
+}
+
+// mergeHoldLease makes every lease wait until release closes; entered
+// closes when the first one asks.
+func mergeHoldLease(a *App, gh *fakeGH) (entered, release chan struct{}) {
+	entered, release = make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	a.gh.api = func(ctx context.Context, owner string) (ghAPI, int, func(), error) {
+		once.Do(func() { close(entered) })
+		<-release
+		return gh.lease(ctx, owner)
+	}
+	return entered, release
+}
+
+// TestOldChecks401InvalidatesItsLease: an installation check and a
+// preflight that started before Sign out and leased the next sign-in's pair
+// still mark that pair spent on a 401.
+func TestOldChecks401InvalidatesItsLease(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		start func(a *App)
+		busy  func(a *App) bool
+	}{
+		{"installation check", func(a *App) { a.checkOwners(nil) }, func(a *App) bool { return a.gh.checkBusy }},
+		{"preflight", func(a *App) { a.githubPreflight() }, func(a *App) bool { return a.preflightBusy() }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, loop, gh, auth := signedInApp(t, "frostyard/core#1")
+			gh.mu.Lock()
+			gh.appErr = &github.APIError{Status: http.StatusUnauthorized, Message: "Bad credentials"}
+			gh.mu.Unlock()
+			entered, release := mergeHoldLease(a, gh)
+			tc.start(a)
+			<-entered
+			a.githubSignOut()
+			loop.RunUntil(t, func() bool { return !a.gh.status.SignedIn })
+			// The next sign-in's pair is in place when the old job leases.
+			auth.set(github.AppToken{Login: github.Login}, true)
+			close(release)
+			loop.RunUntil(t, func() bool { return !tc.busy(a) })
+			taken, _ := gh.leases()
+			if got := auth.invalidated(); !slices.Contains(got, taken) {
+				t.Fatalf("the 401 on lease %d invalidated %v", taken, got)
+			}
+		})
+	}
+}

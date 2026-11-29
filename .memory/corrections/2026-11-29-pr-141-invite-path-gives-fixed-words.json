@@ -1,0 +1,7 @@
+{
+  "date": "2026-11-29",
+  "scope": "pocket",
+  "correction": "Every error on the invite path (request construction, transport, status) is made of fixed words, the host and numbers: never an error's text, the decoded path or the server's reason phrase, each of which can hold the still-valid /join/<code>. Redeem at u.EscapedPath(), which parses again; the decoded u.Path need not.",
+  "evidence": "frostyard/pocket#141 re-review 1 by openai/gpt-6.2-sol at 6999e72: a link with %25 failed to parse again and quoted the URL, and resp.Status carried the server's reason phrase",
+  "promoted_to": "internal/pocket/client_test.go TestInviteErrorHidesTheCode/escaped_percent and /reason_phrase"
+}

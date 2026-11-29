@@ -1,0 +1,7 @@
+{
+  "date": "2026-11-29",
+  "scope": "nsgo",
+  "correction": "A 401 drops the previews only when the token source says the job's lease generation is the pair in memory (Invalidate returns it): a 401 of a replaced pair changes nothing of the sign-in now, its previews or its open dialog (ADR-0010).",
+  "evidence": "frostyard/pocket#141 re-review 1 by openai/gpt-6.2-sol at 6999e72: a late 401 of a replaced pair cleared a ready dialog of the next sign-in",
+  "promoted_to": "cmd/pocket-nsgo/merge_signin_test.go TestOld401KeepsTheNewDialog"
+}

@@ -1,0 +1,7 @@
+{
+  "date": "2026-11-29",
+  "scope": "nsgo",
+  "correction": "Every GitHub job completion hands a 401 to refused by its lease generation before it drops a result of an earlier sign-in: the installation check and the preflight, like the previews, can lease the next sign-in's pair.",
+  "evidence": "frostyard/pocket#141 re-review 1 by openai/gpt-6.2-sol at 6999e72: the check and the preflight returned on a changed signInGen before their 401 reached Invalidate",
+  "promoted_to": "cmd/pocket-nsgo/merge_signin_test.go TestOldChecks401InvalidatesItsLease"
+}

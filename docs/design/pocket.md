@@ -680,8 +680,8 @@ leave the shell less than 720 points of width.
   require a clear-text credential warning and confirmation before any
   request; localhost and literal private or loopback addresses are exempt.
   An invite that fails in transport names the host and the kind of
-  failure (from typed checks, never the error's text), never the link's
-  code. Sign out deletes the token; a keyring that keeps it
+  failure (from typed checks, never the error's text) or the status number,
+  never the link's code. Sign out deletes the token; a keyring that keeps it
   says so on the sign-in screen.
 - **Events:** one SSE connection per window
   (`/api/events?p=5&embedder=notify`); the session shown changes in place
@@ -810,8 +810,9 @@ leave the shell less than 720 points of width.
     a refresh or a keyring write. A job keeps the sign-in era it started
     in (Sign in, Cancel, Sign out and an ended sign-in each start a new
     one): an ended sign-in that a job of an earlier era found changes
-    nothing of the sign-in now, so a new code and its poll stay; a 401
-    still marks the generation of the job's own lease spent.
+    nothing of the sign-in now, so a new code and its poll stay. Every job, of any era, hands a 401 to
+    `TokenSource.Invalidate` by its own lease's generation, and only a 401
+    of the pair in memory drops the previews.
   - **Cards** (`cmd/pocket-nsgo/merge.go`): each ready card whose `ref` parses
     and whose owner (`bketelsen`, `frostyard`) is ready (the App installed
     there, not suspended, with its permissions) gets a
