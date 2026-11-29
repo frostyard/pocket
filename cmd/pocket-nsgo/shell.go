@@ -38,13 +38,16 @@ func (a *App) shellView(cx *core.Scope) core.Node {
 		s := a.sidebarSections()
 		return sidebarBuild{key: sidebarKey(s), sections: s}
 	}, func(x, y sidebarBuild) bool { return x.key == y.key })
+	// Each row asks whether it is the one chosen: a memo answers them
+	// all, and tells them only when the choice changes.
+	selected := core.NewMemo(cx, follow(a, a.sidebarSelected))
 	return workspaceui.Shell{
 		Brand:         "Pocket",
 		Actions:       []core.Node{a.toolbar(cx)},
 		SidebarHeader: []core.Node{a.sidebarHeader(cx)},
 		SidebarFooter: []core.Node{a.sidebarFoot(cx)},
 		Sections:      func() []ui.SidebarSection { return nav.Get().sections },
-		Selected:      follow(a, a.sidebarSelected),
+		Selected:      selected.Get,
 		Navigate:      func(id string) { a.navigate(id); a.changed() },
 		Disclose:      a.disclose,
 		Header:        []core.Node{core.Dynamic(func(cx *core.Scope) core.Node { a.ui.place.Get(); return a.mainBar(cx) })},

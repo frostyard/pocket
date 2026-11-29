@@ -177,6 +177,10 @@ in the right panel's width.
   in place of a menu; a row's menu stays open while the server talks; and
   Running now is one card of each session's tasks
   ([design](../design/pocket.md#places)).
+- From the owner's report of lag (2026-11-28): In motion keeps its rows
+  across the stream's events and draws only the row an event changes, and
+  agents' hover cards are built when they open
+  ([design](../design/pocket.md#the-nsgo-client)).
 - **Done when:** the owner uses the NSGo client for a full working day.
 
 ## Phase 5 — MyGo is removed (done)

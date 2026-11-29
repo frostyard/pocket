@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -325,8 +326,7 @@ type motionStatus struct {
 // motionCounts is the page's title and the line of what the Desk counts.
 type motionCounts struct{ Title, Line string }
 
-func (a *App) motionCounts() motionCounts {
-	v := a.motionData()
+func (a *App) motionCounts(v motionView) motionCounts {
 	waiting := 0
 	for _, l := range v.Lanes {
 		if l.ID == "need" {
@@ -370,7 +370,10 @@ func (a *App) motionPane(cx *core.Scope) core.Node {
 	}
 	filter := a.motionFilterText
 	a.motionFilterRef = &core.Ref{}
-	head := derive(a, cx, a.motionCounts, func(cx *core.Scope, c motionCounts) core.Node {
+	// The list's data, computed once for a change and shared by the
+	// title, the chips and the list.
+	data := core.NewMemoFunc(cx, func() motionView { a.revision(); return a.motionData() }, func(x, y motionView) bool { return reflect.DeepEqual(x, y) })
+	head := derive(a, cx, func() motionCounts { return a.motionCounts(data.Get()) }, func(cx *core.Scope, c motionCounts) core.Node {
 		kids := []core.Node{core.Text{Content: c.Title, Style: ui.TypeHeading, Role: core.RoleHeader, TestID: "motion-title"}}
 		if c.Line != "" {
 			kids = append(kids, muted(cx, c.Line))
@@ -391,7 +394,7 @@ func (a *App) motionPane(cx *core.Scope) core.Node {
 			workspaceui.SearchField{Placeholder: "Filter threads", Keys: "/", Value: filter.Get, Ref: a.motionFilterRef,
 				OnChange: func(v string) { filter.Set(v); a.motionFilter = v; a.changed() }},
 		}},
-		derive(a, cx, func() []motionChip { return a.motionData().Chips }, a.motionChips),
+		drawn(cx, func() []motionChip { return data.Get().Chips }, a.motionChips),
 	}}
 	status := derive(a, cx, func() motionStatus {
 		s := motionStatus{Err: a.desk.err, Has: a.desk.view != nil, Loading: a.desk.loading, At: clock(a.desk.at)}
@@ -422,7 +425,13 @@ func (a *App) motionPane(cx *core.Scope) core.Node {
 		}
 		return column(out...)
 	})
-	list := derive(a, cx, a.motionData, a.motionListView)
+	// The list is built again only when its rows come, go or move; a row
+	// follows its own value, so an event about one thread draws that row
+	// alone and leaves the rest, and what is open in them, be.
+	index := core.NewMemoFunc(cx, func() motionIndex { return motionIndexOf(data.Get()) }, func(motionIndex, motionIndex) bool { return false })
+	list := derive(a, cx, func() motionShape { return motionShapeOf(data.Get(), a.desk.view != nil) }, func(cx *core.Scope, sh motionShape) core.Node {
+		return a.motionListView(cx, sh, index)
+	})
 	more := derive(a, cx, func() bool { return a.desk.view != nil }, func(cx *core.Scope, has bool) core.Node {
 		if !has {
 			return nil
@@ -469,9 +478,66 @@ func (a *App) motionChips(cx *core.Scope, chips []motionChip) core.Node {
 	return ui.ToggleGroup{Label: "Lanes", TestID: "motion-lanes", Style: core.Style{Wrap: core.Wrap}, Children: kids}
 }
 
+// motionShape is which rows the list shows, in which lanes and order: what
+// the list is built from, a plain value.
+type motionShape struct {
+	Lanes         []motionLaneShape
+	Closed        []string
+	Query         string
+	Nothing, Desk bool
+}
+
+// motionLaneShape is a lane's rows by id.
+type motionLaneShape struct {
+	ID      string
+	Threads []string
+	Runs    []int
+}
+
+// motionShapeOf is the shape of v; desk says whether the Desk was read.
+func motionShapeOf(v motionView, desk bool) motionShape {
+	sh := motionShape{Query: v.Query, Nothing: v.Nothing, Desk: desk}
+	for _, l := range v.Lanes {
+		ls := motionLaneShape{ID: l.ID}
+		for _, t := range l.Threads {
+			ls.Threads = append(ls.Threads, t.ID)
+		}
+		for _, r := range l.Runs {
+			ls.Runs = append(ls.Runs, r.ID)
+		}
+		sh.Lanes = append(sh.Lanes, ls)
+	}
+	for _, t := range v.Closed {
+		sh.Closed = append(sh.Closed, t.ID)
+	}
+	return sh
+}
+
+// motionIndex is the list's rows by id, for each row to read its own.
+type motionIndex struct {
+	threads map[string]motionThread
+	runs    map[int]motionRun
+}
+
+func motionIndexOf(v motionView) motionIndex {
+	x := motionIndex{threads: map[string]motionThread{}, runs: map[int]motionRun{}}
+	for _, l := range v.Lanes {
+		for _, t := range l.Threads {
+			x.threads[t.ID] = t
+		}
+		for _, r := range l.Runs {
+			x.runs[r.ID] = r
+		}
+	}
+	for _, t := range v.Closed {
+		x.threads[t.ID] = t
+	}
+	return x
+}
+
 // motionListView is the list: each lane's head and rows in one card, the
-// closed threads' fold at its end.
-func (a *App) motionListView(cx *core.Scope, v motionView) core.Node {
+// closed threads' fold at its end. Each row draws from index alone.
+func (a *App) motionListView(cx *core.Scope, v motionShape, index *core.Memo[motionIndex]) core.Node {
 	if v.Nothing {
 		return empty(lucide.Sparkles, "Nothing in motion", "No run is at work. Start a session, or give an agent a task.")
 	}
@@ -480,21 +546,24 @@ func (a *App) motionListView(cx *core.Scope, v motionView) core.Node {
 			return empty(lucide.Search, "No thread matches", "Nothing in motion matches “"+v.Query+"”. Filter by an id, a title, a repository, an agent or a PR.",
 				button("Clear the filter", a.on(a.clearMotionFilter)))
 		}
-		if a.desk.view == nil {
+		if !v.Desk {
 			return nil
 		}
 		return empty(lucide.Coffee, "No thread is open", "No run is at work either. The threads the team opens on the Desk show here.")
+	}
+	thread := func(cx *core.Scope, id string) core.Node {
+		return drawn(cx, func() motionThread { return index.Get().threads[id] }, a.threadRow)
 	}
 	var kids []core.Node
 	for _, l := range v.Lanes {
 		lane := laneOf(l.ID)
 		kids = append(kids, a.laneHead(cx, lane, len(l.Threads)+len(l.Runs), nil))
 		var rows []core.Node
-		for _, t := range l.Threads {
-			rows = append(rows, a.threadRow(cx, t))
+		for _, id := range l.Threads {
+			rows = append(rows, thread(cx, id))
 		}
-		for _, r := range l.Runs {
-			rows = append(rows, a.runRow(cx, r))
+		for _, id := range l.Runs {
+			rows = append(rows, drawn(cx, func() motionRun { return index.Get().runs[id] }, a.runRow))
 		}
 		testID := "motion-group-" + l.ID
 		if l.ID == runsLane.id {
@@ -507,8 +576,8 @@ func (a *App) motionListView(cx *core.Scope, v motionView) core.Node {
 		closed := v.Closed
 		kids = append(kids, core.Show{When: follow(a, func() bool { return a.closedOpen }), Then: func(cx *core.Scope) core.Node {
 			rows := make([]core.Node, 0, len(closed))
-			for _, t := range closed {
-				rows = append(rows, a.threadRow(cx, t))
+			for _, id := range closed {
+				rows = append(rows, thread(cx, id))
 			}
 			return core.View{TestID: "closed-threads", Children: hairlined(cx, rows)}
 		}})

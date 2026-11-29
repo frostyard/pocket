@@ -1,0 +1,7 @@
+{
+  "date": "2026-11-28",
+  "scope": "nsgo",
+  "correction": "A list drawn by one derive over all its rows' values builds every row again on any row's change; with the stream's peeks that cost In motion about 30 ms and 44 MB per event, laid out and drawn again, and closed what was open in it. A list derives its shape (which rows, in which order) and each row its own value; a page's data is computed once in a memo its regions share. Headless timings include nsgotest's full-layout check of each commit, which the app does not pay: compare runs, or turn the check off, before calling a view slow.",
+  "evidence": "Owner report of lag after PR frostyard/pocket#126, 2026-11-28, and the measurements on that branch",
+  "promoted_to": "cmd/pocket-nsgo/motion_test.go TestMotionRowsStayWhileOneThreadMoves; AGENTS.md State and views"
+}

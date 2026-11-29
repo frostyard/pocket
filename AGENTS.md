@@ -100,7 +100,13 @@ them rather than improvising, whichever agent you are. Start a new one from
   pointers into `App`, no funcs), so it builds again only when that value
   changes; a single text or flag is `a.textOf` / `follow`. A text field never
   sits in a region that builds again on unrelated changes: its text is a
-  `*core.Signal[string]` the state keeps.
+  `*core.Signal[string]` the state keeps. A list derives its shape alone
+  (which rows, in which order) and each row derives its own value, so an
+  event about one row draws that row and keeps the others, and what is open
+  in them (menus, hover cards); a page computes its data once for a change
+  in a memo its regions share (`drawn`), and builds a popup's content when
+  it opens. The navigation (`cmd/pocket-nsgo/shell.go`) and In motion
+  (`cmd/pocket-nsgo/motion_page.go`) are the pattern.
 - **The look.** No color, text size, corner or padding number in a view: the
   kit's parts and tokens, NSGo's `ui` controls by the kit's control map
   (frostui's `docs/specs/workspaceui.md`), and `look.go`'s parts. A fill takes
