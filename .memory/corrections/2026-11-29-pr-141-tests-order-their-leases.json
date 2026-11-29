@@ -1,0 +1,7 @@
+{
+  "date": "2026-11-29",
+  "scope": "nsgo",
+  "correction": "A test that needs 2 GitHub leases in a set order waits on a signal from the first lease (its generation on a channel) before it starts the second job, and asserts the order: a condition that setup's leases already meet (taken > 0) lets the second job lease first.",
+  "evidence": "frostyard/pocket#141 re-review 3 by openai/gpt-6.2-sol at 3194c7b: TestOld401KeepsANewerPreview could exercise a current-pair 401 and fail on correct code",
+  "promoted_to": "cmd/pocket-nsgo/merge_signin_test.go TestOld401KeepsANewerPreview"
+}

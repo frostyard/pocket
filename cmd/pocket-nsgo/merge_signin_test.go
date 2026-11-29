@@ -1322,14 +1322,18 @@ func TestOld401KeepsANewerPreview(t *testing.T) {
 	const key = "frostyard/core#1"
 	a, loop, gh, auth := signedInApp(t, key)
 	fake, gate := a.gh.api, make(chan struct{})
+	// leased gives the old read's generation once it holds its lease: the
+	// newer read must lease after it, so its generation is the higher.
+	leased := make(chan int, 1)
 	a.gh.api = func(ctx context.Context, owner string) (ghAPI, int, func(), error) {
 		_, gen, release, err := gh.lease(ctx, owner)
+		leased <- gen
 		return mergeRefusedGH{fakeGH: gh, gate: gate}, gen, release, err
 	}
 	ref, _ := ghRef(key)
 	a.ghQueuePreview(key, ref, nil)
 	a.ghPump()
-	loop.RunUntil(t, func() bool { taken, _ := gh.leases(); return taken > 0 && a.gh.inflight == 1 })
+	oldGen := <-leased
 	// The pair refreshed: the next read is of the pair now, and sees a new head.
 	a.gh.api = fake
 	head := oid('e')
@@ -1340,6 +1344,9 @@ func TestOld401KeepsANewerPreview(t *testing.T) {
 	a.ghPump()
 	loop.RunUntil(t, func() bool { pv := a.gh.previews[key]; return pv != nil && pv.p != nil && pv.p.Head == head })
 	taken, _ := gh.leases()
+	if taken <= oldGen {
+		t.Fatalf("the newer read leased generation %d, not after the old read's %d", taken, oldGen)
+	}
 	auth.mu.Lock()
 	auth.currentFrom = taken
 	auth.mu.Unlock()
