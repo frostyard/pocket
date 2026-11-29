@@ -154,13 +154,14 @@ func TestFileDialogsSaveKeepsItsSourceUntilTheDialogAnswers(t *testing.T) {
 		return core.View{}
 	})
 	dest := filepath.Join(t.TempDir(), "report.md")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	var source string
 	app.SaveFile = func(r nsgotest.FileSave) string {
+		cancel()
 		source = r.Path
 		return dest
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel() // the worker's context ends before the dialog answers
 	type answer struct {
 		saved bool
 		err   error
@@ -170,10 +171,8 @@ func TestFileDialogsSaveKeepsItsSourceUntilTheDialogAnswers(t *testing.T) {
 		saved, err := saveFile(scope)(ctx, SaveFileOptions{Name: "report.md"}, []byte("# Report\n"))
 		done <- answer{saved, err}
 	}()
-	if got := <-done; got.err == nil {
-		t.Fatalf("the worker answered %+v after its context ended", got)
-	}
-	app.Settle() // the dialog opens and the person saves
+	_ = recv(t, app, done)
+	app.Settle()
 	if b, err := os.ReadFile(dest); err != nil || string(b) != "# Report\n" {
 		t.Fatalf("the dialog saved %q, %v: its source was removed while it was open", b, err)
 	}
@@ -183,4 +182,23 @@ func TestFileDialogsSaveKeepsItsSourceUntilTheDialogAnswers(t *testing.T) {
 	if _, err := os.Stat(filepath.Dir(source)); !os.IsNotExist(err) {
 		t.Fatalf("the temporary copy stayed after the dialog answered: %v", err)
 	}
+}
+
+func TestFileDialogsCancelledQueuedSaveDoesNotOpen(t *testing.T) {
+	var scope *core.Scope
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		scope = cx
+		return core.View{}
+	})
+	app.SaveFile = func(nsgotest.FileSave) string {
+		t.Error("opened a save dialog after account cancellation")
+		return ""
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := saveFile(scope)(ctx, SaveFileOptions{Name: "report.md"}, []byte("report"))
+	if err != context.Canceled {
+		t.Fatalf("save returned %v", err)
+	}
+	app.Settle()
 }

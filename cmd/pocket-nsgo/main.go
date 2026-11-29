@@ -157,6 +157,9 @@ func pickFiles(cx *core.Scope) func(context.Context) ([]string, error) {
 		}
 		ch := make(chan answer, 1)
 		cx.Post(func() {
+			if ctx.Err() != nil {
+				return
+			}
 			cx.PickFiles(core.PickFilesOptions{Multiple: true, Title: "Attach files"}, func(files []core.File, err error) {
 				var paths []string
 				for _, f := range files {
@@ -199,6 +202,10 @@ func saveFile(cx *core.Scope) func(context.Context, SaveFileOptions, []byte) (bo
 		}
 		ch := make(chan answer, 1)
 		cx.Post(func() {
+			if ctx.Err() != nil {
+				remove()
+				return
+			}
 			cx.SaveFile(core.SaveOptions{Name: name, Path: tmp, Data: data}, func(saved bool, _ string, err error) {
 				remove()
 				ch <- answer{saved, err}
