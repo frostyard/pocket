@@ -233,6 +233,12 @@ func (a *App) answerAsk(ask *pocket.DeskAsk, words string) {
 		a.desk.busy = map[string]bool{}
 	}
 	key := askKey(ask)
+	// One answer at a time: a second press (another number, the field, a
+	// button) before the first returns would answer the ask twice, and the
+	// first answer to return would clear the other's busy mark (#147).
+	if a.desk.busy[key] {
+		return
+	}
 	a.desk.busy[key] = true
 	id, gen := ask.ID, ask.Gen
 	a.console.Add(levelCommand, "desk", "Answered "+id+": "+truncate(words, 80))
