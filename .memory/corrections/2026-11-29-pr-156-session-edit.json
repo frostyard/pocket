@@ -1,0 +1,7 @@
+{
+  "date": "2026-11-29",
+  "scope": "pocket",
+  "correction": "Update derived views immediately, serialize pending writes to the same field, and preserve newer server snapshots when a write fails.",
+  "evidence": "frostyard/pocket#156, application correctness review in frostyard/pocket#150",
+  "promoted_to": "cmd/pocket-nsgo/session_edit_test.go"
+}
