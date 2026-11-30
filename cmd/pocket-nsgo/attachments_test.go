@@ -223,6 +223,44 @@ func TestPostedComposerSendKeepsOriginalSession(t *testing.T) {
 	}
 }
 
+// Enter empties the field before its send runs; a send that can no longer
+// go by then gives the words back to the draft, and nothing is sent (#149).
+func TestPostedComposerSendKeepsTheDraftWhenItCannotGo(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		block func(a *App)
+	}{
+		{"steering taken away", func(a *App) { a.hello.User.Role = "viewer" }},
+		{"another send out", func(a *App) { a.composer.sending = true }},
+		{"an upload not ready", func(a *App) {
+			a.composer.files[7] = []*composerFile{{name: "notes.txt", uploading: true}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, a := startLogic(t)
+			a.current = 7
+			a.composer.reset(7)
+			a.link.client.HTTP = &http.Client{Transport: dockHTTP(func(r *http.Request) (*http.Response, error) {
+				t.Errorf("an ineligible send reached %s", r.URL)
+				return reply(r, `{}`), nil
+			})}
+			a.composer.draft = "words to keep"
+			a.composerSubmit("")
+			if a.composer.draft != "" {
+				t.Fatalf("Enter left %q in the field", a.composer.draft)
+			}
+			tc.block(a) // before the posted send runs
+			app.WaitUntil(dockWait, func() bool { return a.composer.draft != "" })
+			if a.composer.draft != "words to keep" {
+				t.Fatalf("draft %q, want the words back", a.composer.draft)
+			}
+			if len(a.composer.history) != 0 {
+				t.Fatalf("an unsent message went to history: %v", a.composer.history)
+			}
+		})
+	}
+}
+
 func TestUploadCancellationByRemoveAndSignOut(t *testing.T) {
 	for _, remove := range []bool{true, false} {
 		t.Run(map[bool]string{true: "remove", false: "sign-out"}[remove], func(t *testing.T) {

@@ -1,0 +1,7 @@
+{
+  "date": "2026-11-29",
+  "scope": "pocket",
+  "correction": "Recheck send eligibility when dispatching a queued message and restore the text to its session if dispatch cannot proceed.",
+  "evidence": "frostyard/pocket#155, application correctness review in frostyard/pocket#149",
+  "promoted_to": "cmd/pocket-nsgo/attachments_test.go"
+}

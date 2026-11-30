@@ -243,12 +243,21 @@ func (a *App) postComposerSend(text, mode string) {
 		if a.link.client != client {
 			return
 		}
-		if a.current != id {
+		// The field emptied when Enter was pressed; a send that can no
+		// longer go (a send already out, an upload not ready, steering
+		// taken away) gives the words back to the draft (#149).
+		if a.current != id || !a.canSend(id) {
 			a.composer.restoreDraft(id, text, nil)
 			return
 		}
 		a.send(text, mode)
 	})
+}
+
+// canSend reports whether the composer of session id can send now.
+func (a *App) canSend(id int) bool {
+	cp := &a.composer
+	return id != 0 && !cp.sending && cp.filesReady() && a.canSteer()
 }
 
 func newRequestID() string {
@@ -264,7 +273,7 @@ func (a *App) send(text, mode string) {
 	cp := &a.composer
 	id := a.current
 	files := cp.filesFor(id)
-	if id == 0 || cp.sending || !cp.filesReady() || !a.canSteer() || (text == "" && len(files) == 0) {
+	if !a.canSend(id) || (text == "" && len(files) == 0) {
 		return
 	}
 	// Local commands and agent tasks have different routes and cannot consume uploads.
