@@ -184,7 +184,9 @@ func (a *App) pickAttachments() {
 	pick := a.opts.PickFiles
 	a.composer.picking = true
 	var paths []string
-	a.request("Choosing attachments", func(ctx context.Context, _ *pocket.Client) error {
+	// The picker waits on the person, not the network: no deadline, and a
+	// sign-out cancels it (#148).
+	a.choose("Choosing attachments", func(ctx context.Context) error {
 		var err error
 		paths, err = pick(ctx)
 		return err

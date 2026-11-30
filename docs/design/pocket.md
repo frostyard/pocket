@@ -509,7 +509,9 @@ change loads its diff in NSGo's `ui/diff` view, and pressing the chosen file
 again does not read it again. Files has a filtered path list and an explicit
 path field, with read-only text, image and folder previews. The server’s truncated
 previews are labeled. Downloads use a native save dialog, preserve the bytes and
-fail above 64 MB; image responses are limited to 25 MB and raster previews to 16 million pixels.
+fail above 64 MB. A download or export keeps its two-minute network deadline,
+and its save dialog then waits on the person with none (a sign-out cancels
+it); the dialog's temporary copy stays until the dialog answers; image responses are limited to 25 MB and raster previews to 16 million pixels.
 SVGs render natively; other unsupported formats offer a download. Text previews
 virtualize lines, and session exports retain their Markdown save filter.
 Revert requires a destructive confirmation, captures the source session and
@@ -518,7 +520,7 @@ explicitly described as deleted; renamed files remain for Git to undo. Viewers
 do not receive file controls. The server remains the permission authority.
 
 The composer accepts files from a native picker, file drop, or clipboard files
-and PNG images. Upload chips show progress or failure and can be removed before
+and PNG images. The picker has no deadline; a sign-out cancels it. Upload chips show progress or failure and can be removed before
 sending. Disk files stream from a validated open regular file; uploads have a
 ten-minute deadline and cancel on chip removal or sign-out. Uploads use the server's 50 MB limit and travel as attachment references
 with the message; sending waits for every upload. Drafts and uploaded references

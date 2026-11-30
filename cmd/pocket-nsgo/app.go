@@ -92,6 +92,11 @@ type App struct {
 	signIn signIn
 	link   link
 
+	// accountLife ends when the account resets: it cancels what waits on the
+	// person rather than the network (a file picker, a save dialog), which
+	// has no deadline of its own (#148).
+	accountLife accountLife
+
 	focused bool
 	started bool
 
@@ -351,6 +356,7 @@ func (a *App) reset() {
 	a.lessons, a.wiki, a.arts, a.terms = lessons{}, wiki{}, artifacts{}, terms{}
 	a.peeks, a.peekIDs, a.asksSeen = map[int]*pocket.Peek{}, nil, nil
 	a.selected = ""
+	a.accountLife.end()
 	// The rename dialog names a session of this account: the next one's
 	// session of the same ID is another conversation (#146).
 	a.ui.renaming = nil
@@ -754,6 +760,58 @@ func sessionFromURL(u string) int {
 // console under what, and shown as a toast when done is nil.
 func (a *App) request(what string, fn func(ctx context.Context, c *pocket.Client) error, done func(error)) {
 	a.requestWithin(30*time.Second, what, fn, done)
+}
+
+// accountLife is a context that lasts as long as the account the window
+// shows.
+type accountLife struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+}
+
+// context is the account's context, made when first asked for.
+func (l *accountLife) context() context.Context {
+	if l.ctx == nil {
+		l.ctx, l.cancel = context.WithCancel(context.Background())
+	}
+	return l.ctx
+}
+
+// end cancels the account's context; the next account gets a new one.
+func (l *accountLife) end() {
+	if l.cancel != nil {
+		l.cancel()
+	}
+	l.ctx, l.cancel = nil, nil
+}
+
+// choose runs fn, which waits on the person (a file picker, a save
+// dialog), on a goroutine with no deadline: the person takes as long as
+// they need. A sign-out or another account cancels its context, and its
+// answer is dropped, as request drops the answer of an earlier sign-in.
+// done runs on the UI thread.
+func (a *App) choose(what string, fn func(ctx context.Context) error, done func(error)) {
+	client := a.link.client
+	if client == nil {
+		done(pocket.ErrSignedOut)
+		return
+	}
+	ctx := a.accountLife.context()
+	go func() {
+		err := fn(ctx)
+		a.post(func() {
+			if a.link.client != client || ctx.Err() != nil {
+				a.console.Add(levelInfo, "api", "Dropped the answer of an earlier sign-in: "+what)
+				return
+			}
+			if err != nil {
+				a.console.Add(levelError, "api", what+": "+err.Error())
+			}
+			a.invalidateDerived()
+			defer a.invalidateDerived()
+			done(err)
+		})
+	}()
 }
 
 // requestWithin is request with a time limit of its own, for routes that
