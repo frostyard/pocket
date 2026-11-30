@@ -1,0 +1,7 @@
+{
+  "date": "2026-11-29",
+  "scope": "pocket",
+  "correction": "Parse retry intervals within bounds and cap reconnect delays before doubling them or computing jitter.",
+  "evidence": "frostyard/pocket#157, application correctness review in frostyard/pocket#151",
+  "promoted_to": "cmd/pocket-nsgo/backoff_test.go"
+}
