@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,7 +17,12 @@ import (
 // each /api/switch until the test answers it.
 type fakeStreams struct {
 	streams  chan *fakeStream
-	switches chan chan error
+	switches chan fakeSwitch
+}
+
+type fakeSwitch struct {
+	body   []byte
+	answer chan error
 }
 
 type fakeStream struct {
@@ -32,7 +38,7 @@ func (s *fakeStream) send(t *testing.T, name, data string) {
 }
 
 func newFakeStreams() *fakeStreams {
-	return &fakeStreams{streams: make(chan *fakeStream, 4), switches: make(chan chan error, 4)}
+	return &fakeStreams{streams: make(chan *fakeStream, 4), switches: make(chan fakeSwitch, 4)}
 }
 
 func (f *fakeStreams) transport(r *http.Request) (*http.Response, error) {
@@ -49,10 +55,14 @@ func (f *fakeStreams) transport(r *http.Request) (*http.Response, error) {
 		resp.Body = pr
 		return resp, nil
 	case "/api/switch":
-		answer := make(chan error, 1)
-		f.switches <- answer
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			return nil, err
+		}
+		sw := fakeSwitch{body: body, answer: make(chan error, 1)}
+		f.switches <- sw
 		select {
-		case err := <-answer:
+		case err := <-sw.answer:
 			if err != nil {
 				return nil, err
 			}
@@ -77,18 +87,18 @@ func (f *fakeStreams) next(t *testing.T, loop *uiLoop) *fakeStream {
 	return s
 }
 
-func (f *fakeStreams) nextSwitch(t *testing.T, loop *uiLoop) chan error {
+func (f *fakeStreams) nextSwitch(t *testing.T, loop *uiLoop) fakeSwitch {
 	t.Helper()
-	var answer chan error
+	var sw fakeSwitch
 	loop.RunUntil(t, func() bool {
 		select {
-		case answer = <-f.switches:
+		case sw = <-f.switches:
 			return true
 		default:
 			return false
 		}
 	})
-	return answer
+	return sw
 }
 
 const fullView7 = `{"full":true,"conversation":{"id":7},"entries":[{"id":1,"kind":"user","text":"hi"}],"order":[1],"live":{"busy":false},"approvals":[]}`
@@ -111,7 +121,7 @@ func connectAndSwitch(t *testing.T) (*App, *uiLoop, *fakeStreams, *fakeStream, c
 	if a.link.switching == 0 {
 		t.Fatal("a switch on an open connection must gate the session left")
 	}
-	answer := f.nextSwitch(t, loop)
+	answer := f.nextSwitch(t, loop).answer
 	return a, loop, f, first, answer
 }
 
@@ -212,7 +222,7 @@ func TestReconnectSelectionBeforeHello(t *testing.T) {
 	}
 
 	first.send(t, "hello", `{"connection":"new","user":{"id":"u1"}}`)
-	answer := f.nextSwitch(t, loop)
+	answer := f.nextSwitch(t, loop).answer
 	loop.Flush()
 	if a.link.switching == 0 || a.current != 7 {
 		t.Fatalf("hello did not start switching to session 7: switching %d, current %d", a.link.switching, a.current)
@@ -253,6 +263,70 @@ func TestHelloOnNamedSessionSendsNoSwitch(t *testing.T) {
 	}
 	if a.link.switching != 0 {
 		t.Fatal("hello started a switch to the session the stream already named")
+	}
+}
+
+// TestHelloOfOtherUserRestoresLastSession checks the two switches from an old account to the new account's session.
+func TestHelloOfOtherUserRestoresLastSession(t *testing.T) {
+	f := newFakeStreams()
+	a, loop := requestApp(t, f.transport)
+	t.Cleanup(func() { loop.Post(a.disconnect); loop.Flush() })
+	loop.Post(func() {
+		a.link.tab = "tab"
+		a.hello = &pocket.Hello{User: pocket.User{ID: "u1"}}
+		a.adoptAccount("u1")
+		prefs, _ := a.settings.EnsureAccount(a.link.client.Base.String(), "u2")
+		prefs.LastSession = "7"
+		a.setSessions([]pocket.Session{{ID: 1}})
+		a.conn.State = connConnected
+		a.open(1)
+		a.reconnectNow()
+	})
+	first := f.next(t, loop)
+	if !strings.Contains(first.query, "c=1") || a.current != 1 || !a.account.set() || a.account.user != "u1" {
+		t.Fatalf("start: stream %q, session %d, account %+v; want session 1 for u1", first.query, a.current, a.account)
+	}
+	before := a.link.switchSeq
+	answerSwitch := func() (int, string) {
+		t.Helper()
+		sw := f.nextSwitch(t, loop)
+		sw.answer <- nil
+		var body struct {
+			Seq int             `json:"seq"`
+			C   json.RawMessage `json:"c"`
+		}
+		if err := json.Unmarshal(sw.body, &body); err != nil {
+			t.Fatalf("decode switch body %s: %v", sw.body, err)
+		}
+		return body.Seq, string(body.C)
+	}
+
+	// Exactly two switches: hello clears session 1, then the new list opens session 7.
+	first.send(t, "hello", `{"connection":"new","user":{"id":"u2"}}`)
+	clearSeq, clearTarget := answerSwitch()
+	if clearSeq != before+1 || clearTarget != "null" {
+		t.Fatalf("first switch: seq %d, c %q; want seq %d and null", clearSeq, clearTarget, before+1)
+	}
+	if a.current != 0 || a.loading != 7 {
+		t.Fatalf("after hello: current %d, loading %d; want current 0 and loading 7", a.current, a.loading)
+	}
+	first.send(t, "switched", fmt.Sprintf(`{"seq":%d}`, clearSeq))
+	first.send(t, "sessions", `[{"id":7}]`)
+	restoreSeq, restoreTarget := answerSwitch()
+	if restoreSeq != clearSeq+1 || restoreTarget != "7" || a.link.switching != restoreSeq {
+		t.Fatalf("second switch: seq %d, c %q, pending %d; want seq %d pending for session 7", restoreSeq, restoreTarget, a.link.switching, clearSeq+1)
+	}
+	first.send(t, "switched", fmt.Sprintf(`{"seq":%d}`, restoreSeq))
+	first.send(t, "view", fullView7)
+	loop.RunUntil(t, func() bool { return a.view.Conversation.ID == 7 })
+	if a.current != 7 || a.loading != 0 || a.link.switching != 0 || a.link.switchSeq != restoreSeq {
+		t.Fatalf("after view: current %d, loading %d, pending %d, last seq %d; want session 7, no pending work, last seq %d", a.current, a.loading, a.link.switching, a.link.switchSeq, restoreSeq)
+	}
+	select {
+	case sw := <-f.switches:
+		sw.answer <- nil
+		t.Fatalf("unexpected third switch: %s", sw.body)
+	default:
 	}
 }
 
