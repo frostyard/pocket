@@ -444,8 +444,8 @@ lesson id and text, and a run of them is titled "proposed agent lesson" or
 "checked agent lessons". Messages machines write (subagent answers, `[desk]`
 and `[shift]` notes) fold to their first line. A turn note (entry kind `turnNote`: a note that an
 extension adds for the model after a person's message) shows as a collapsed row
-"Note for Pi from <source>:" that opens to the note; like every row, it ends a
-run of tool calls.
+`Note for Pi from <source>:` that opens to the note. The note ends a run of
+tool calls.
 A message the owner sent shows what it carried under its words: a paperclip
 pill per file the server records with the message, in the file's base name with
 its path in the tooltip, and the pictures it stored as thumbnails, read
@@ -655,7 +655,8 @@ folder, the platform). The palette's **Server Settings…** and **Spend…** ope
 their categories.
 
 - **Server** (`cmd/pocket-nsgo/server_settings.go`) shows the server's facts
-  and Sign out, then the server's own settings (`POST /api/settings`, one
+  (the server; after the hello also the user, Pi Pocket's version and the team
+  modules, "None" while none is on) and Sign out, then the server's own settings (`POST /api/settings`, one
   field at a time): **Approvals need someone else** (a guest cannot allow a
   call their own message led to), the **Default model** of new sessions,
   **Wait for a limit** (the hours a run waits for a provider's limit),
@@ -663,7 +664,9 @@ their categories.
   idle) and, which the server tells the owner alone, **Subagent models**. The
   owner changes them; each control shows the server's value, which the
   server's next hello changes, and a failure stays under the setting until it
-  changes again. Everyone else reads them.
+  changes again. Everyone else reads them. Only the hello's arrival and the
+  owner's role change the rows, and so build the dialog again; a new value of
+  a fact or a module shows in place, so a field of Settings keeps its focus.
 - **Spend** (`cmd/pocket-nsgo/spend.go`) is what Pi spent (`GET /api/spend`),
   as the web app's Spend sheet shows it: for the owner, the server's total;
   then each person and each session, with a meter against its limit (or

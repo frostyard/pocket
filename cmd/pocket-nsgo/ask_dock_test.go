@@ -270,8 +270,8 @@ func TestAskNamedChoiceReplacesOther(t *testing.T) {
 	if got := a.composer.answers["ask3"]["scope"]; got != "The rail" {
 		t.Fatalf("the own answer keeps the choices: %q", got)
 	}
-	if app.Find("role:button Board").Props.Selected {
-		t.Fatal("the choice still shows chosen after an own answer replaced it")
+	if app.Find("role:button Inbox").Props.Selected {
+		t.Fatal("Inbox still shows chosen after an own answer replaced it")
 	}
 	app.Press("role:button Answer >> nth=0")
 	if got := <-answers; got != "ask2 allow Repository\nComposer" {

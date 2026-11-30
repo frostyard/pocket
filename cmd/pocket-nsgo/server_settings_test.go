@@ -338,6 +338,41 @@ func TestSettingsSearchSurvivesHello(t *testing.T) {
 	}
 }
 
+// TestSettingsKeepFocusAtHelloAndModules checks that live server facts keep the Settings search focused.
+func TestSettingsKeepFocusAtHelloAndModules(t *testing.T) {
+	a, w := startServerSettings(t, "owner", &serverSettingsFake{})
+	app := w.app
+	const search = "label:Search settings"
+	const query = "Team modules"
+	app.Type(search, query)
+	before := app.Find(search)
+	if before.Text != query || !before.Focused {
+		t.Fatalf("before update: Settings search has text %q and focus %v, want %q and focus", before.Text, before.Focused, query)
+	}
+	kept := func(step string) {
+		t.Helper()
+		field := app.Find(search)
+		if field.ID != before.ID || field.Text != query || !field.Focused {
+			t.Fatalf("%s rebuilt or blurred the Settings search: ID %d to %d, text %q, focused %v", step, before.ID, field.ID, field.Text, field.Focused)
+		}
+	}
+	inspectorDo(app, a, func() {
+		a.handle(pocket.Event{Name: "hello", Data: []byte(serverSettingsOwnerHello)})
+	})
+	kept("hello")
+	// The fake's 404 responses turn both modules off. Wait before toggling them.
+	inspectorWait(t, app, func() bool { return !a.team.loading && !a.desk.loading })
+	inspectorHas(t, app, "id:settings-server-team-modules", "/^None$/")
+	inspectorDo(app, a, func() { a.team.on = !a.team.on; a.invalidateDerived() })
+	kept("team change")
+	inspectorHas(t, app, "id:settings-server-team-modules", "/^team$/")
+	inspectorDo(app, a, func() { a.desk.on = !a.desk.on; a.invalidateDerived() })
+	kept("desk change")
+	inspectorHas(t, app, "id:settings-server-team-modules", `"team, desk"`)
+	app.Clear(search)
+	inspectorHas(t, app, "id:settings-server-pi-pocket", `"0.30.1"`)
+}
+
 // TestSettingsOpenWithoutLastSearch checks that reopening Settings clears the search and shows the requested page.
 func TestSettingsOpenWithoutLastSearch(t *testing.T) {
 	app, a := startWindow(t, testOptions(t), teamFixture)
@@ -355,7 +390,7 @@ func TestSettingsOpenWithoutLastSearch(t *testing.T) {
 	if got := app.Find(search).Text; got != "" {
 		t.Errorf("reopened Settings kept search %q, want empty", got)
 	}
-	if !app.Exists("id:settings-github-keyring") || w.HasText("Results") {
+	if !app.Exists(w.in("role:header GitHub")) || w.HasText("Results") {
 		t.Errorf("reopened Settings did not show the GitHub page; got %q", w.Texts())
 	}
 }

@@ -78,16 +78,13 @@ func (a *App) syncPrefs() {
 // closeSettings closes the Settings dialog.
 func (a *App) closeSettings() { a.ui.settingsOpen.Set(false) }
 
-// serverShape is what decides Settings > Server's rows: the facts shown,
-// and whether the server's settings and the owner's controls show.
-type serverShape struct {
-	Facts        []fact
-	Hello, Owner bool
-}
+// serverShape decides which rows and owner controls Settings > Server shows,
+// not the values they show.
+type serverShape struct{ Hello, Owner bool }
 
 // serverShape is the shape of Settings > Server now.
 func (a *App) serverShape() serverShape {
-	return serverShape{Facts: a.serverFacts(), Hello: a.hello != nil, Owner: a.serverOwner()}
+	return serverShape{Hello: a.hello != nil, Owner: a.serverOwner()}
 }
 
 // settingsDialog draws the Settings dialog while it is open: NSGo's
@@ -260,10 +257,7 @@ func (a *App) appearance() core.Appearance {
 // out, and the server's own settings, which the owner changes and others
 // read (server_settings.go).
 func (a *App) serverSettings(cx *core.Scope) ui.SettingsCategory {
-	var items []ui.SettingsItem
-	for _, f := range a.serverFacts() {
-		items = append(items, factItem(f))
-	}
+	items := a.serverFactItems()
 	items = append(items, ui.SettingsItem{ID: "sign-out", Title: "Sign out", Keywords: []string{"connection", "account"},
 		Description: "Pocket forgets this device's sign-in; you need a sign-in link to come back",
 		Control: ui.Button{Text: "Sign Out…", Variant: ui.ButtonSecondary, OnPress: func() {
@@ -291,33 +285,56 @@ func (a *App) aboutSettings() ui.SettingsCategory {
 }
 
 // factItem is a fact as a row of Settings, its value selectable.
-func factItem(f fact) ui.SettingsItem {
-	value := core.Text{Content: f.Value, Style: ui.TypeBody, Selectable: core.SelectableOn}
+func factItem(f fact) ui.SettingsItem { return factItemWithValue(f, nil) }
+
+// factItemWithValue can show a live value while the search keeps its keywords.
+func factItemWithValue(f fact, read func() string) ui.SettingsItem {
+	value := core.Text{Style: ui.TypeBody, Selectable: core.SelectableOn}
+	if read == nil {
+		value.Content = f.Value
+	} else {
+		value.ContentFunc = read
+	}
 	if f.Mono {
 		value.Style = ui.TypeCode
 	}
 	return ui.SettingsItem{ID: strings.ToLower(strings.ReplaceAll(f.Key, " ", "-")), Title: f.Key, Keywords: []string{f.Value}, Control: value}
 }
 
-// serverFacts says what Pocket is connected to.
-func (a *App) serverFacts() []fact {
-	facts := []fact{{Key: "Server", Value: a.settings.Server, Mono: true}}
-	if a.hello != nil {
-		facts = append(facts,
-			fact{Key: "Signed in as", Value: a.hello.User.Name + " (" + a.hello.User.Role + ")"},
-			fact{Key: "Pi Pocket", Value: a.hello.Server.PocketVersion})
+// serverFactItems shows live values without rebuilding the Settings search.
+func (a *App) serverFactItems() []ui.SettingsItem {
+	item := func(key string, mono bool, read func() string) ui.SettingsItem {
+		return factItemWithValue(fact{Key: key, Value: read(), Mono: mono}, a.textOf(read))
 	}
-	var modules []string
-	if a.team.on {
-		modules = append(modules, "team")
+	items := []ui.SettingsItem{item("Server", true, func() string { return a.settings.Server })}
+	if a.hello == nil {
+		return items
 	}
-	if a.desk.on {
-		modules = append(modules, "desk")
-	}
-	if len(modules) > 0 {
-		facts = append(facts, fact{Key: "Team modules", Value: strings.Join(modules, ", ")})
-	}
-	return facts
+	modules := item("Team modules", false, func() string {
+		var on []string
+		if a.team.on {
+			on = append(on, "team")
+		}
+		if a.desk.on {
+			on = append(on, "desk")
+		}
+		return firstNonEmpty(strings.Join(on, ", "), "None")
+	})
+	modules.Keywords = []string{"team", "desk", "modules"}
+	return append(items,
+		item("Signed in as", false, func() string {
+			if a.hello == nil {
+				return ""
+			}
+			return a.hello.User.Name + " (" + a.hello.User.Role + ")"
+		}),
+		item("Pi Pocket", false, func() string {
+			if a.hello == nil {
+				return ""
+			}
+			return a.hello.Server.PocketVersion
+		}),
+		modules)
 }
 
 // keyName writes a modifier as the platform names it: Cmd and Option on
